@@ -51,9 +51,9 @@ out_dir = f"{base_path}/out_analyses/"
 ## Global membrane thickness comparison
 popc_dope = ["POPC", "DOPE"]
 # All phospholipids
-all_phospho = ["POPC", "DOPE", "PLPS"]
+all_phospho = ["POPC", "DOPE", "SLPI", "PSPG", "PLPS"]
 # Sterol selection
-cholesterol = ["CHL1"]
+cholesterol = ["CHL1", "ERG"]
 
 # Handle simulation time correctly
 timestep_fs = 2 #modify for your time step
