@@ -59,13 +59,13 @@ out_dir = f"{base_path}/out_analyses/"
 segid = "PROA"
 
 # All membrane components
-all_lipids = ["CHL1", "POPC",]
+all_lipids = ["CHL1","SLPI","DSM","ERG","POPC","PLPS","DOPE","PSPG","CER2","POGL"] #modify with your lipids
 
 # Phospholipids 
-phospholipids = ["POPC",]
+phospholipids = ["POPC","PLPS","DOPE","PSPG","SLPI", "POGL"] #modify with your lipids
 
 # Lipid Heagroups
-leaflet_sel = (f"(resname {' '.join(phospholipids)} and name P) or (resname CHL1 and name O3)")
+leaflet_sel = (f"(resname {' '.join(phospholipids)} DSM POGL and name P) or (resname CHL1 ERG CER2 and name O3)")
 
 # Tail atoms = all heavy atoms in the residue NOT in this list.
 headgroup_atoms = {
@@ -73,18 +73,47 @@ headgroup_atoms = {
     "POPC": ["P","O11","O12","O13","O14","N",
              "C11","C12","C13","C14","C15",
              "C1","C2","C3","O21","O22","O31","O32"],
+    # PE: phosphoethanolamine (no choline methyl groups)
+    "DOPE": ["P","O11","O12","O13","O14","N",
+             "C11","C12","C13",
+             "C1","C2","C3","O21","O22","O31","O32"],
+    # PS: phosphoserine (extra carboxyl oxygens OC1-OC3)
+    "PLPS": ["P","O11","O12","O13","O14","N",
+             "C11","C12","C13",
+             "C1","C2","C3","O21","O22","O31","O32",
+             "OC1","OC2","OC3"],
+    # PG: phosphoglycerol head (no N; glycerol head = C11-C13, OC1-OC3)
+    "PSPG": ["P","O11","O12","O13","O14",
+             "C11","C12","C13",
+             "C1","C2","C3","O21","O22","O31","O32",
+             "OC1","OC2","OC3"],
+    # SM: sphingomyelin — phosphocholine + sphingosine C1-C2 + C3-OH
+    "SLPI": ["P","O11","O12","O13","O14","N",
+             "C11","C12","C13","C14","C15",
+             "C1","C2","O3"],
+    # DSM: dihydrosphingomyelin — same headgroup as SM
+    "DSM":  ["P","O11","O12","O13","O14","N",
+             "C11","C12","C13","C14","C15",
+             "C1","C2","O3"],
+    # POGL: phosphatidylglycerol — same as PSPG head layout
+    "POGL": ["P","O11","O12","O13","O14",
+             "C11","C12","C13",
+             "C1","C2","C3","O21","O22","O31","O32",
+             "OC1","OC2","OC3"],
     # Sterols: only the hydroxyl oxygen is the "headgroup"
     "CHL1": ["O3"],
     "ERG":  ["O3"],
+    # Ceramide: amide N + C1 hydroxyl + C2 + C2 hydroxyl
+    "CER2": ["N","O1","C1","C2","O2"],
 }
 
 # Intra and extracelular residues
-ec_selection = "segid PROA and resid 2:10"
-ic_selection1 = "segid PROA and resid 100:280"
-ic_selection2 = "segid PROA and resid 200:300"
+ec_selection = "segid PROA and resid 62:110"
+ic_selection1 = "segid PROA and resid 1:28"
+ic_selection2 = "segid PROA and resid 266:303"
 
 # TM helix residue ranges (for alignment)
-tm_selection = f"segid {segid} and backbone and resid 1:10 12:15" #modify with your TM helices residue number ranges
+tm_selection = "segid PROA and backbone and resid 44:64 114:136 149:170 179:201 211:228 240:261 312:330" #modify with your TM helices residue number ranges
 
 # Maximum number of frames to analyse
 max_frames     = 40000 # Only analyse the first 40 000 frames per replica
