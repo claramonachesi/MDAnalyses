@@ -65,15 +65,12 @@ out_dir = f"{base_path}/out_analyses/"
 all_lipids = ["CHL1", "POPC", "PLPS"] #modify with your lipid selection
 
 # Phospholipids only (used ONLY to define midplane + leaflet split + headgroup peaks via P atoms)
-phospholipids = ["POPC", "PLPS"] #modify with your phospholipids
-
-all_lipids_sel = f"resname {' '.join(all_lipids)}"
-phosP_sel      = f"resname {' '.join(phospholipids)} and name P"
+all_lipids = ["CHL1","SLPI","DSM","ERG","POPC","PLPS","DOPE","PSPG","CER2", "POGL"] #modify with your phospholipids
 
 # Negatively charged phospholipids (anionic) headgroups
-charged_phosP_sel  = "resname PLPS and name P" #modify with your anionic phospholipids
+charged_phosP_sel  = "resname PLPS PSPG and name P" #modify with your anionic phospholipids
 # Neutral phospholipids
-neutral_phosP_sel  = "resname POPC and name P" #modify with your neutral phospholipids
+neutral_phosP_sel  = "resname POPC DOPE SLPI and name P" #modify with your neutral phospholipids
 # Sterols, ceramide, DSM and diaylglycerol headgroups
 sterol_cer_head_sel = "resname CER2 CHL1 ERG and name O3"
 dsm_head_sel = "resname DSM and name P"
@@ -89,6 +86,10 @@ protein_sel    = "protein"
 
 #%%
 # Set variables
+
+#Lipids selections
+all_lipids_sel = f"resname {' '.join(all_lipids)}"
+phosP_sel      = f"resname {' '.join(phospholipids)} and name P"
 
 ## Density settings
 
