@@ -52,81 +52,229 @@ warnings.filterwarnings("ignore")  # suppress RDKit/ProLIF minor warnings
 # NOTE: The apo system has no ligand_sel — set it to None.
 # NOTE: All systems must share the same protein residue numbering.
 
-base_path = "/path/to/MD/replicas"
-
 systems = {
 
     # Apo (no ligand)
     "APO": {
-        "psf": f"{base_path}/system_wi.psf",
+        "psf": "/media/clara/HD_clara_4T/dinamica/apo_system/production_analyses/system_wi.psf",
         "replicas": {
-            "Rep. 1": [
-                f"{base_path}/prod_rep1_1.dcd",
-                f"{base_path}/prod_rep1_2.dcd",
-                ],
-
-            "Rep. 2": [
-                f"{base_path}/prod_rep2_1.dcd",
-                f"{base_path}/prod_rep2_2.dcd",
-            ],
+            "Rep. 1": ["/media/clara/HD_clara_4T/dinamica/apo_system/production_analyses/prod_apo_rep1_1-400ns.dcd"],
             
-            "Rep. 3": [
-                f"{base_path}/prod_rep3_1.dcd",
-                f"{base_path}/prod_rep3_2.dcd",
-                f"{base_path}/prod_rep3_3.dcd",
-            ], 
+            "Rep. 2": ["/media/clara/HD_clara_4T/dinamica/apo_system/production_analyses/prod_apo_rep2_1.dcd",
+                     "/media/clara/HD_clara_4T/dinamica/apo_system/production_analyses/prod_apo_rep2_2.dcd"],
+            
+            "Rep. 3": ["/media/clara/HD_clara_4T/dinamica/apo_system/production_analyses/prod_apo_rep3_1-400ns.dcd"],
         },
         "color": "#f06510",   
         "role": "apo",
         "ligand_sel": None,   # no ligand
     },
 
-    # Control1: LPC
+    # Control1: LPC C18:1 - Protein activator 1
     "LPC": {
-        "psf": f"{base_path}/system_wi.psf",
+        "psf": "/media/clara/HD_clara_4T/dinamica/lpc_system/production_analyses/system_lpc_wi.psf",
         "replicas": {
-            "Rep. 1": [
-                f"{base_path}/prod_rep1_1.dcd",
-                f"{base_path}/prod_rep1_2.dcd",
-                ],
+            "Rep. 1": ["/media/clara/HD_clara_4T/dinamica/lpc_system/production_analyses/prod_lpc_rep1_1-400ns.dcd"],
 
-            "Rep. 2": [
-                f"{base_path}/prod_rep2_1.dcd",
-                f"{base_path}/prod_rep2_2.dcd",
-            ],
-            
-            "Rep. 3": [
-                f"{base_path}/prod_rep3_1.dcd",
-                f"{base_path}/prod_rep3_2.dcd",
-                f"{base_path}/prod_rep3_3.dcd",
-            ], 
+            "Rep. 2": ["/media/clara/HD_clara_4T/dinamica/lpc_system/production_analyses/prod_lpc_rep2_1-400ns.dcd"],
+
+            "Rep. 3": ["/media/clara/HD_clara_4T/dinamica/lpc_system/production_analyses/prod_lpc_rep3_1.dcd",
+                     "/media/clara/HD_clara_4T/dinamica/lpc_system/production_analyses/prod_lpc_rep3_2.dcd",
+                     "/media/clara/HD_clara_4T/dinamica/lpc_system/production_analyses/prod_lpc_rep3_3.dcd",
+                     "/media/clara/HD_clara_4T/dinamica/lpc_system/production_analyses/prod_lpc_rep3_4.dcd",
+                     "/media/clara/HD_clara_4T/dinamica/lpc_system/production_analyses/prod_lpc_rep3_5.dcd"],
         },
         "color": "#0c559f",  
         "role": "activator",
         "ligand_sel": "resname UNK",
     },
 
-    # Test Ligand 1
-    "Molecule1": {
-        "psf": f"{base_path}/system_wi.psf",
+    # Control: PAF C16:0 - Protein activator 2
+    "PAF": {
+        "psf": "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/system_paf_wi.psf",
         "replicas": {
-            "Rep. 1": [
-                f"{base_path}/prod_rep1_1.dcd",
-                f"{base_path}/prod_rep1_2.dcd",
-                ],
+            "Rep. 1": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep1_1.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep1_2.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep1_3.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep1_4.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep1_5.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep1_6.dcd"],
 
-            "Rep. 2": [
-                f"{base_path}/prod_rep2_1.dcd",
-                f"{base_path}/prod_rep2_2.dcd",
-            ],
-            
-            "Rep. 3": [
-                f"{base_path}/prod_rep3_1.dcd",
-                f"{base_path}/prod_rep3_2.dcd",
-                f"{base_path}/prod_rep3_3.dcd",
-            ], 
+            "Rep. 2": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep2_1.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep2_2.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep2_3.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep2_4.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep2_5.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep2_6.dcd",],
+
+            "Rep. 3": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep3_1.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep3_2.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep3_3.dcd",],
+        },
+        "color": "#e31a1d",  
+        "role": "activator",
+        "ligand_sel": "resname UNL",
+    },
+
+    # Control: WEB 2086 - Protein Inhibitor
+    "WEB": {
+        "psf": "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/web_system/production_analyses/system_web_wi.psf",
+        "replicas": {
+            "Rep. 1": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/web_system/production_analyses/prod_web_rep1_1.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/web_system/production_analyses/prod_web_rep1_2.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/web_system/production_analyses/prod_web_rep1_3.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/web_system/production_analyses/prod_web_rep1_4.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/web_system/production_analyses/prod_web_rep1_5.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/web_system/production_analyses/prod_web_rep1_6.dcd",],
+
+            "Rep. 2": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/web_system/production_analyses/prod_web_rep2_1.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/web_system/production_analyses/prod_web_rep2_2.dcd",],
+
+            "Rep. 3": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/web_system/production_analyses/prod_web_rep3_1.dcd"],
+        },
+        "color": "#844793",  
+        "role": "inhibitor",
+        "ligand_sel": "resname UNL",
+    },
+
+    # MCM5 - Test Ligand 1
+    "MCM5": {
+        "psf": "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/system_mcm5_wi.psf",
+        "replicas": {
+            "Rep. 1": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/prod_mcm5_rep1_1.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/prod_mcm5_rep1_2.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/prod_mcm5_rep1_3.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/prod_mcm5_rep1_4.dcd",],
+
+            "Rep. 2": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/prod_mcm5_rep2_1.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/prod_mcm5_rep2_2.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/prod_mcm5_rep2_3.dcd",],
+
+            "Rep. 3": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/prod_mcm5_rep3_1.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/prod_mcm5_rep3_2.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/prod_mcm5_rep3_3.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/prod_mcm5_rep3_4.dcd",],
         },
         "color": "#368e48",   
+        "role": "test",
+        "ligand_sel": "resname UNK",
+    },
+
+    # MCM6 - Test Ligand 2
+    "MCM6": {
+        "psf": "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/system_mcm6_wi.psf",
+        "replicas": {
+            "Rep. 1": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/prod_mcm6_rep1_1.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/prod_mcm6_rep1_2.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/prod_mcm6_rep1_3.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/prod_mcm6_rep1_4.dcd",
+                     ],
+
+            "Rep. 2": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/prod_mcm6_rep2_1.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/prod_mcm6_rep2_2.dcd",],
+
+            "Rep. 3": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/prod_mcm6_rep3_1.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/prod_mcm6_rep3_2.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/prod_mcm6_rep3_3.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/prod_mcm6_rep3_4.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/prod_mcm6_rep3_5.dcd",],
+        },
+        "color": "#8d2d00",   
+        "role": "test",
+        "ligand_sel": "resname UNK",
+    },
+
+    # MCM8 - Test Ligand 3
+    "MCM8": {
+        "psf": "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/system_test3.psf",
+        "replicas": {
+            "Rep. 1": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep1_1.dcd",
+                      "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep1_2.dcd",
+                      "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep1_3.dcd",
+                      "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep1_4.dcd",
+                      "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep1_5.dcd",
+                      "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep1_6.dcd",],
+
+            "Rep. 2": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep2_1.dcd",
+                      "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep2_2.dcd",
+                      "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep2_3.dcd",
+                      "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep2_4.dcd",],
+
+            "Rep. 3": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep3_1.dcd",
+                      "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep3_2.dcd",
+                      "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep3_3.dcd",
+                      "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep3_4.dcd",],
+        },
+        "color": "#a1ff0a",   
+        "role": "test",
+        "ligand_sel": "resname UNK",
+    },
+
+    # MCM12 - Test Ligand 4
+    "MCM12": {
+        "psf": "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm12_system/production_analyses/system_mcm12_wi.psf",
+        "replicas": {
+            "Rep. 1": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm12_system/production_analyses/prod_mcm12_rep1_1.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm12_system/production_analyses/prod_mcm12_rep1_2.dcd",],
+
+            "Rep. 2": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm12_system/production_analyses/prod_mcm12_rep2_1.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm12_system/production_analyses/prod_mcm12_rep2_2.dcd",],
+
+            "Rep. 3": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm12_system/production_analyses/prod_mcm12_rep3_1.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm12_system/production_analyses/prod_mcm12_rep3_2.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm12_system/production_analyses/prod_mcm12_rep3_3.dcd",],
+        },
+        "color": "#b81f80",   
+        "role": "test",
+        "ligand_sel": "resname UNK",
+    },
+
+    # MCM13 - Test Ligand 5
+    "MCM13": {
+        "psf": "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm13_system/production_analyses/system_mcm13_wi.psf",
+        "replicas": {
+            "Rep. 1": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm13_system/production_analyses/prod_mcm13_rep1_1.dcd"],
+
+            "Rep. 2": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm13_system/production_analyses/prod_mcm13_rep2_1.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm13_system/production_analyses/prod_mcm13_rep2_2.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm13_system/production_analyses/prod_mcm13_rep2_3.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm13_system/production_analyses/prod_mcm13_rep2_4.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm13_system/production_analyses/prod_mcm13_rep2_5.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm13_system/production_analyses/prod_mcm13_rep2_6.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm13_system/production_analyses/prod_mcm13_rep2_7.dcd",
+                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm13_system/production_analyses/prod_mcm13_rep2_8.dcd",],
+
+            "Rep. 3": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm13_system/production_analyses/prod_mcm13_rep3_1.dcd"],
+        },
+        "color": "#ffd92f",  
+        "role": "test",
+        "ligand_sel": "resname UNK",
+    },
+
+    # MCM16 - Test Ligand 6
+    "MCM16": {
+        "psf": "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/system_test6.psf",
+        "replicas": {
+            "Rep. 1": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep1_1.dcd",
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep1_2.dcd",
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep1_3.dcd",
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep1_4.dcd",
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep1_5.dcd",
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep1_6.dcd",
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep1_7.dcd",
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep1_8.dcd",],
+
+            "Rep. 2": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep2_1.dcd",
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep2_2.dcd",
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep2_3.dcd",
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep2_4.dcd",],
+
+            "Rep. 3": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep3_1.dcd",
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep3_2.dcd",
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep3_3.dcd",
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep3_4.dcd",],
+        },
+        "color": "#00cab1",  
         "role": "test",
         "ligand_sel": "resname UNK",
     },
@@ -134,7 +282,7 @@ systems = {
 
 # Control system names (used in differential analysis, Plot F)
 #    These are the systems that test ligands will be compared against.
-control_systems = ["LPC",]
+control_systems = ["LPC", "PAF", "WEB"]
 
 # Output directory
 out_dir = f"{base_path}/out_analyses/Fingerprints"
@@ -146,7 +294,7 @@ zinc_sel = "resname ZN2"
 lipid_sel = "resname CHL1 SLPI DSM ERG POPC PLPS DOPE PSPG CER2 POGL"
 
 # Cavity definition
-cavity_residues = [1, 2, 3,] #modify for your cavity's residue numbers
+cavity_residues = [16, 17, 126, 130, 133, 134, 150, 153, 154, 157, 207, 210, 211, 214, 215, 218, 219, 249, 252, 253, 255, 256, 257, 259, 260, 262, 310, 311, 314, 315, 318] #modify for your cavity's residue numbers
 
 # Handle simulation time correctly
 timestep_fs = 2 #modify for your time step
