@@ -1,13 +1,15 @@
 """
-Análise de contatos poroteína-membrana
+Protein-Membrane contacts analysis
+
+Created with the help of Biomni
 """
 
 ##############
 # Define all
 ##############
-print("################################################")
-print("###Running Protein-Membrane Contacts analysis###")
-print("################################################\n\n")
+print("##################################################")
+print("### Running Protein-Membrane Contacts analysis ###")
+print("##################################################\n\n")
 print("Imports, definning Variables and Functions\n\n")
 
 #%%
@@ -31,32 +33,65 @@ from matplotlib.patches import Patch
 # Changable variables
 
 # Set system infos
-system_name = "APO"
-system_color = "#f06510"
-path_dcd = "/media/clara/HD_clara_4T/dinamica/apo_system/production_analyses"
+system_name = "LPC"
+system_color = "#0c559f"
+base_path = "/path/to/MD/replicas"
 
+#you can use dessolvated trajectories
 replicas = {
-    "Rep. 1": [
-        f"{path_dcd}/traj_nosolv-wi_rep1.dcd",
-    ],
-    "Rep. 2": [
-        f"{path_dcd}/traj_nosolv-wi_rep2.dcd",
-    ],
-    "Rep. 3": [
-        f"{path_dcd}/traj_nosolv-wi_rep3.dcd",
-    ],
+    "Rep. 1": [f"{base_path}/traj_lpc_nosolv_rep1.dcd"],
+
+    "Rep. 2": [f"{base_path}/traj_lpc_nosolv_rep2.dcd"],
+
+    "Rep. 3": [f"{base_path}/traj_lpc_nosolv_rep3.dcd"]
 }
 
-# Reference desolv PSF
-psf_path = f"{path_dcd}/system.psf"
+# Reference desolvated PSF
+psf_path = f"{base_path}/system_lpc.psf"
 
-# Reference PDB (last minimization frame) 
-ref_pdb_path = f"{path_dcd}/lastframe_min_apo_nosolv.pdb"
-
+# Reference PDB (desolvated last minimization frame) 
+ref_pdb_path = f"{base_path}/lastframe_minimization_nosolv.pdb"
 
 # Output directory
-out_dir = f"{path_dcd}/out_analyses/"
+out_dir = f"{base_path}/out_analyses/"
 
+# Set protein selections
+segid = "PROA"
+
+# All membrane components
+all_lipids = ["CHL1", "POPC",]
+
+# Phospholipids 
+phospholipids = ["POPC",]
+
+# Lipid Heagroups
+leaflet_sel = (f"(resname {' '.join(phospholipids)} and name P) or (resname CHL1 and name O3)")
+
+# Tail atoms = all heavy atoms in the residue NOT in this list.
+headgroup_atoms = {
+    # PC: phosphocholine head + glycerol backbone + ester oxygens
+    "POPC": ["P","O11","O12","O13","O14","N",
+             "C11","C12","C13","C14","C15",
+             "C1","C2","C3","O21","O22","O31","O32"],
+    # Sterols: only the hydroxyl oxygen is the "headgroup"
+    "CHL1": ["O3"],
+    "ERG":  ["O3"],
+}
+
+# Intra and extracelular residues
+ec_selection = "segid PROA and resid 2:10"
+ic_selection1 = "segid PROA and resid 100:280"
+ic_selection2 = "segid PROA and resid 200:300"
+
+# TM helix residue ranges (for alignment)
+tm_selection = f"segid {segid} and backbone and resid 1:10 12:15" #modify with your TM helices residue number ranges
+
+# Maximum number of frames to analyse
+max_frames     = 40000 # Only analyse the first 40 000 frames per replica
+
+# Handle simulation time correctly
+timestep_fs = 2 #modify for your time step
+dcdfreq = 5000  #modify for your save frenquecy
 
 #%%
 # Set variables
@@ -66,69 +101,9 @@ ref_u = mda.Universe(psf_path, ref_pdb_path, format='XPDB')
 ref_u.trajectory[0]  # ensure it’s positioned
 
 # Set protein selections
-segid = "PROA"
 align_sel = f"segid {segid} and protein and backbone"
 ca_sel = f"segid {segid} and protein and name CA"
 prot_sel = f"segid {segid} and protein"
-
-# All membrane components
-all_lipids = ["CHL1","SLPI","DSM","ERG","POPC","PLPS","DOPE","PSPG","CER2","POGL"]
-# Phospholipids 
-phospholipids = ["POPC","PLPS","DOPE","PSPG","SLPI", "POGL"]
-# LiPyPhilic leaflet selection
-# Selects one representative heavy atom per lipid for the leaflet classifier.
-# Phospholipids and DSM/POGL use their phosphate (P); sterols and ceramide use O3.
-leaflet_sel = (f"(resname {' '.join(phospholipids)} DSM POGL and name P) or (resname CHL1 ERG CER2 and name O3)")
-# Headgroup heavy-atom names per lipid type (CHARMM36 naming)
-# IMPORTANT: verify these against your actual PSF with:
-#   u.select_atoms("resname POPC").residues[0].atoms.names
-# Tail atoms = all heavy atoms (not H*) in the residue NOT in this list.
-headgroup_atoms = {
-    # PC: phosphocholine head + glycerol backbone + ester oxygens
-    "POPC": ["P","O11","O12","O13","O14","N",
-             "C11","C12","C13","C14","C15",
-             "C1","C2","C3","O21","O22","O31","O32"],
-    # PE: phosphoethanolamine (no choline methyl groups)
-    "DOPE": ["P","O11","O12","O13","O14","N",
-             "C11","C12","C13",
-             "C1","C2","C3","O21","O22","O31","O32"],
-    # PS: phosphoserine (extra carboxyl oxygens OC1-OC3)
-    "PLPS": ["P","O11","O12","O13","O14","N",
-             "C11","C12","C13",
-             "C1","C2","C3","O21","O22","O31","O32",
-             "OC1","OC2","OC3"],
-    # PG: phosphoglycerol head (no N; glycerol head = C11-C13, OC1-OC3)
-    "PSPG": ["P","O11","O12","O13","O14",
-             "C11","C12","C13",
-             "C1","C2","C3","O21","O22","O31","O32",
-             "OC1","OC2","OC3"],
-    # SM: sphingomyelin — phosphocholine + sphingosine C1-C2 + C3-OH
-    "SLPI": ["P","O11","O12","O13","O14","N",
-             "C11","C12","C13","C14","C15",
-             "C1","C2","O3"],
-    # DSM: dihydrosphingomyelin — same headgroup as SM
-    "DSM":  ["P","O11","O12","O13","O14","N",
-             "C11","C12","C13","C14","C15",
-             "C1","C2","O3"],
-    # POGL: phosphatidylglycerol — same as PSPG head layout
-    "POGL": ["P","O11","O12","O13","O14",
-             "C11","C12","C13",
-             "C1","C2","C3","O21","O22","O31","O32",
-             "OC1","OC2","OC3"],
-    # Sterols: only the hydroxyl oxygen is the "headgroup"
-    "CHL1": ["O3"],
-    "ERG":  ["O3"],
-    # Ceramide: amide N + C1 hydroxyl + C2 + C2 hydroxyl
-    "CER2": ["N","O1","C1","C2","O2"],
-}
-
-# Intra and extracelular residues
-ec_selection = "segid PROA and resid 62:110"
-ic_selection1 = "segid PROA and resid 1:28"
-ic_selection2 = "segid PROA and resid 266:303"
-
-# TM helix residue ranges (for alignment)
-tm_selection = "segid PROA and backbone and resid 44:64 114:136 149:170 179:201 211:228 240:261 312:330"
 
 # Residue classes
 residue_class = {
@@ -151,7 +126,6 @@ residue_class = {
 # Contact analysis parameters
 direct_cutoff = 4.5   # Å  — direct contact
 near_cutoff    = 6.0   # Å  — near-contact ceiling (exclusive with direct)
-max_frames     = 40000 # Only analyse the first 40 000 frames per replica
 
 # Sliding-window parameters (contact persistence plot)
 window_size    = 1000  # frames (= 10 ns at 10 ps/frame)
@@ -173,9 +147,7 @@ protein_regions = {
     "Intracelular - alfa-hélice": ic_selection2,
 }
 
-# Handling simulation time
-timestep_fs = 2
-dcdfreq = 5000
+# Handle simulation time correctly
 frame_dt_ns = timestep_fs * dcdfreq / 1e6   # 0.01 ns per frame
 frame_dt_ps = frame_dt_ns * 1000.0          # 10 ps per frame
 
@@ -258,7 +230,7 @@ def build_analysis_groups(u, all_lipids, headgroup_atoms_dict, protein_regions, 
     phos_ag : AtomGroup — all phosphate (P) atoms in the membrane
               (upper leaflet reference for Z calculation).
     """
-    # ── Protein ──────────────────────────────────────────────────────────────
+    # Protein
     prot_atoms_list = []
     prot_res_info   = []
     prot_atom_to_res = []
@@ -294,7 +266,7 @@ def build_analysis_groups(u, all_lipids, headgroup_atoms_dict, protein_regions, 
         "(" + " or ".join(f"resid {i['resid']}" for i in prot_res_info) + ") and name CA"
     )
 
-    # ── Lipids ───────────────────────────────────────────────────────────────
+    # Lipids
     hg_atoms_list    = []
     tail_atoms_list  = []
     lip_res_info     = []
@@ -490,7 +462,7 @@ def run_contact_analysis(u, prot_ag, prot_atom_to_res, ca_ag,
 
         box = ts.dimensions
 
-        # ── Membrane Z reference ───────────────────────────────────────────
+        # Membrane Z reference
         # Use upper-leaflet phosphate mean Z as the reference plane.
         # Leaflet for this frame from LiPyPhilic results.
         frame_leaflets = leaflet_results[:, frame_idx]  # shape [n_head_atoms]
@@ -504,14 +476,14 @@ def run_contact_analysis(u, prot_ag, prot_atom_to_res, ca_ag,
         ]
         membrane_ref_z = upper_phos_z.mean() if len(upper_phos_z) > 0 else phos_ag.positions[:, 2].mean()
 
-        # ── Positions (already transformed / aligned by on-the-fly transform) ──
+        # Positions (already transformed / aligned by on-the-fly transform)
         prot_pos = prot_ag.positions   # [n_prot_atoms, 3]
         hg_pos   = hg_ag.positions     # [n_hg_atoms,   3]
         tail_pos = tail_ag.positions   # [n_tail_atoms,  3]
 
         per_frame_res_row = per_frame_res[frame_idx]  # view into the array
 
-        # ── Headgroup contacts ──────────────────────────────────────────────
+        # Headgroup contacts
         _accumulate_contacts(
             prot_pos, hg_pos, box,
             prot_atom_to_res, hg_atom_to_lip,
@@ -521,7 +493,7 @@ def run_contact_analysis(u, prot_ag, prot_atom_to_res, ca_ag,
             direct_cutoff, near_cutoff,
         )
 
-        # ── Tail contacts ────────────────────────────────────────────────────
+        # Tail contacts
         _accumulate_contacts(
             prot_pos, tail_pos, box,
             prot_atom_to_res, tail_atom_to_lip,
@@ -531,13 +503,11 @@ def run_contact_analysis(u, prot_ag, prot_atom_to_res, ca_ag,
             direct_cutoff, near_cutoff,
         )
 
-        # ── Time-series totals for this frame ────────────────────────────────
+        # Time-series totals for this frame
         ts_direct_hg[frame_idx]   = direct_hg_count.sum() if frame_idx == 0 else int((direct_hg_count > 0).sum())
         # NOTE: time-series should reflect number of *unique* pairs in contact
-        # this frame, not cumulative — recompute from per-frame counts separately
-        # (see aggregate_results for the correct approach using diff arrays)
 
-        # ── Z-position tracking ───────────────────────────────────────────────
+        # Z-position tracking
         # For residues in contact this frame, record their CA Z offset
         ca_positions = ca_ag.positions[:, 2]  # Z of each CA, same order as prot_res_info
         in_contact = per_frame_res_row.astype(bool)
@@ -546,12 +516,9 @@ def run_contact_analysis(u, prot_ag, prot_atom_to_res, ca_ag,
 
         n_analysed += 1
 
-    # ── Fix time-series: compute correctly per frame ──────────────────────────
     # The accumulate approach above gives cumulative totals, not per-frame.
     # Re-derive per-frame contact counts from per_frame_res (total residues in contact).
-    # For full pair-level time-series, we'd need to store per-frame matrices —
-    # instead we track total residues in contact per frame, which is the
-    # meaningful convergence metric.
+    # Tracking total residues in contact per frame
     timeseries = {
         "n_residues_any_contact": per_frame_res.sum(axis=1).astype(np.int32),
     }
@@ -1089,7 +1056,6 @@ def plot_contact_persistence(rep_per_frame, prot_res_info, mean_contact_df,
     plt.close()
 
 
-
 ##############
 # Run the script
 ##############
@@ -1298,4 +1264,3 @@ plot_contact_persistence(
 
 print(f"\nDone with Protein-Membrane Contacts — {system_name}")
 print(f"Outputs saved at {out_dir} as \"PM_[...]\"")
-# %%
