@@ -1,24 +1,16 @@
 """
-Membrane density along z (mass density profiles)
-- All lipids contribute to membrane centering + tails/core density
-- Phospholipid P atoms define midplane + leaflet split + headgroup peaks
-- Leaflet-resolved density
-- Peak-to-peak thickness (from headgroup peaks)
-- Hydrophobic core width (from tail density half-max)
-- Apo vs bound statistics (Welch t-test + Mann–Whitney + Cohen's d)
-- Seaborn static plots + Plotly interactive HTML
+Membrane density analysis along z axis (mass density profiles)
 
-
-conda activate mdanalyses
+Created with the help of ChatGPT
 """
 
 
 ##############
 # Define all
 ##############
-print("######################################")
-print("###Running Membrane Density analysis###")
-print("######################################\n\n")
+print("#########################################")
+print("### Running Membrane Density analysis ###")
+print("#########################################\n\n")
 print("Imports, definning Variables and Functions\n\n")
 
 #%%
@@ -40,47 +32,52 @@ from scipy.signal import find_peaks, savgol_filter
 # Set changable variables
 
 # Set system infos
-system_name = "APO"
-system_color = "#f06510"
-path_dcd = "/media/clara/HD_clara_4T/dinamica/apo_system/production_analyses"
-
-# Reference PSF
-psf_path = f"{path_dcd}/system_wi.psf"
+system_name = "LPC"
+system_color = "#0c559f"
+base_path = "/path/to/MD/replicas"
 
 replicas = {
-        "Rep.1 ": [f"{path_dcd}/prod_apo_rep1_1-400ns.dcd"],
-        "Rep. 2": [
-            f"{path_dcd}/prod_apo_rep2_1.dcd",
-            f"{path_dcd}/prod_apo_rep2_2.dcd",
-            f"{path_dcd}/prod_apo_rep2_3.dcd",
-            f"{path_dcd}/prod_apo_rep2_4.dcd",
-            ],
-        "Rep. 3": [f"{path_dcd}/prod_apo_rep3_1-400ns.dcd"],
-    }
+    "Rep. 1": [
+        f"{base_path}/prod_rep1_1.dcd",
+        f"{base_path}/prod_rep1_2.dcd",
+        ],
+
+    "Rep. 2": [
+        f"{base_path}/prod_rep2_1.dcd",
+        f"{base_path}/prod_rep2_2.dcd",
+    ],
+    
+    "Rep. 3": [
+        f"{base_path}/prod_rep3_1.dcd",
+        f"{base_path}/prod_rep3_2.dcd",
+        f"{base_path}/prod_rep3_3.dcd",
+    ],
+}
+# Reference  PSF
+psf_path = f"{base_path}/system_lpc_wi.psf"
 
 # Output directory
-out_dir = f"{path_dcd}/out_analyses/"
-
-
-#%%
-# Set variables
-
+out_dir = f"{base_path}/out_analyses/"
 
 ## Define lipid groups + selections
 
-# All membrane components (ALL contribute to membrane density + tails/core density + centering)
-all_lipids = ["CHL1","SLPI","DSM","ERG","POPC","PLPS","DOPE","PSPG","CER2", "POGL"]
+# All membrane components
+all_lipids = ["CHL1", "POPC", "PLPS"] #modify with your lipid selection
 
 # Phospholipids only (used ONLY to define midplane + leaflet split + headgroup peaks via P atoms)
-phospholipids = ["POPC","PLPS","DOPE","PSPG","SLPI"]
+phospholipids = ["POPC", "PLPS"] #modify with your phospholipids
 
 all_lipids_sel = f"resname {' '.join(all_lipids)}"
 phosP_sel      = f"resname {' '.join(phospholipids)} and name P"
 
-# Negatively charged phospholipids (anionic)
-charged_phosP_sel  = "resname PLPS PSPG and name P"
+# Negatively charged phospholipids (anionic) headgroups
+charged_phosP_sel  = "resname PLPS and name P" #modify with your anionic phospholipids
 # Neutral phospholipids
-neutral_phosP_sel  = "resname POPC DOPE SLPI and name P"
+neutral_phosP_sel  = "resname POPC and name P" #modify with your neutral phospholipids
+# Sterols, ceramide, DSM and diaylglycerol headgroups
+sterol_cer_head_sel = "resname CER2 CHL1 ERG and name O3"
+dsm_head_sel = "resname DSM and name P"
+pogl_head_sel = "resname POGL and name O11" # glycerol oxigens
 
 # Tail/core density from ALL lipids (hydrocarbon atoms)
 tails_sel      = all_lipids_sel + " and (name C* H*)"
@@ -89,10 +86,9 @@ tails_sel      = all_lipids_sel + " and (name C* H*)"
 water_sel      = f"resname TIP3"
 protein_sel    = "protein"
 
-# Sterols, ceramide, DSM and diaylglycerol
-sterol_cer_head_sel = "resname CER2 CHL1 ERG and name O3"
-dsm_head_sel = "resname DSM and name P"
-pogl_head_sel = "resname POGL and name O11" # glycerol oxigens
+
+#%%
+# Set variables
 
 ## Density settings
 
@@ -168,12 +164,9 @@ leaflet_components_compare = [
     "rho_tailCH_lower",
 ]
 
-
-
 # Seaborn
 sns.set_context("paper")
 sns.set_style("whitegrid", {"grid.color": "#F0F0F0"})
-
 
 # Out names
 out_density_profiles_csv = os.path.join(out_dir, f"MD_density_profiles_{system_name}.csv")
@@ -578,7 +571,6 @@ def block_average(data, block_size):
     blocks = trimmed.reshape(n_blocks, block_size)
     return blocks.mean(axis=1)
 
-
 def bootstrap_mean_diff(x, y, n_boot=5000, random_state=42):
     """
     Bootstrap the mean difference: mean(bound) - mean(apo)
@@ -850,8 +842,6 @@ def plot_metric_distributions(df_metrics, block_size=50, n_boot=5000,
         fig.write_html(out_html)
 
 
-
-
 ##############
 # Run the script
 ##############
@@ -897,7 +887,6 @@ print("\n\nFinished Replicas Analyses\n\n")
 df_profiles_rep = pd.concat(all_profiles, ignore_index=True)
 df_metrics_rep = pd.concat(all_metrics, ignore_index=True)
 df_summary_rep = pd.DataFrame(all_summaries)
-
 
 
 #%%
