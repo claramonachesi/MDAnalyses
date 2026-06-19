@@ -1,24 +1,15 @@
 """
-Análise de Ligações de Hidrogênio com o MDAnalysis - https://userguide.mdanalysis.org/stable/examples/analysis/hydrogen_bonds/hbonds.html
+Hydrogen bonds analysis between protein and ligand
 
-conda activate mdanalyses
+Created with the help of ChatGPT
 """
-
-####################
-#     RESNAMES     #
-#                  #
-# LPC: UNK         #
-# PAF: UNL         #
-# WEB: UNL         #
-####################
-
 
 ##############
 # Define all
 ##############
-print("######################################")
-print("###Running Hydrogen Bonds analysis###")
-print("######################################\n\n")
+print("#######################################")
+print("### Running Hydrogen Bonds analysis ###")
+print("#######################################\n\n")
 print("Imports, definning Variables and Functions\n\n")
 
 #%%
@@ -41,37 +32,40 @@ from matplotlib.colors import LinearSegmentedColormap
 system_name = "LPC"
 ligand_resname = "UNK"
 system_color = "#0c559f"
-path_dcd = "/media/clara/HD_clara_4T/dinamica/lpc_system/production_analyses"
+base_path = "/path/to/MD/replicas"
 
 replicas = {
-    "rep1": [
-        f"{path_dcd}/prod_lpc_rep1_1-400ns.dcd",
+    "Rep. 1": [
+        f"{base_path}/prod_rep1_1.dcd",
+        f"{base_path}/prod_rep1_2.dcd",
+        ],
+
+    "Rep. 2": [
+        f"{base_path}/prod_rep2_1.dcd",
+        f"{base_path}/prod_rep2_2.dcd",
     ],
-    "rep2": [
-        f"{path_dcd}/prod_lpc_rep2_1-400ns.dcd",
-    ],
-    "rep3": [
-        f"{path_dcd}/prod_lpc_rep3_1.dcd",
-        f"{path_dcd}/prod_lpc_rep3_2.dcd",
-        f"{path_dcd}/prod_lpc_rep3_3.dcd",
-        f"{path_dcd}/prod_lpc_rep3_4.dcd",
-        f"{path_dcd}/prod_lpc_rep3_5.dcd",
+
+    "Rep. 3": [
+        f"{base_path}/prod_rep3_1.dcd",
+        f"{base_path}/prod_rep3_2.dcd",
+        f"{base_path}/prod_rep3_3.dcd",
     ],
 }
 
 # Reference PSF
-psf_path = f"{path_dcd}/system_lpc_wi.psf"
-
+psf_path = f"{base_path}/system_lpc_wi.psf"
 
 # Output directory
-out_dir = "/media/clara/HD_clara_4T/dinamica/lpc_system/production_analyses/out_analyses/"
+out_dir = f"{base_path}/out_analyses/"
+
+# Handle simulation time correctly
+timestep_fs = 2 #modify for your time step
+dcdfreq = 5000  #modify for your save frenquecy
 
 #%%
 # Set variables
 
-# Handling simulation time
-timestep_fs = 2
-dcdfreq = 5000
+# Handle simulation time correctly
 frame_dt_ns = timestep_fs * dcdfreq / 1e6   # 0.01 ns per frame
 frame_dt_ps = frame_dt_ns * 1000.0          # 10 ps per frame
 
@@ -87,7 +81,6 @@ sns.set_style("whitegrid", {"grid.color": "#F0F0F0"})
 out_hbonds_time = os.path.join(out_dir, f"HB_hbonds_overtime_replicas_{system_name}.png")
 out_barplot = os.path.join(out_dir, f"HB_hbonds_barplot_mean_sd_{system_name}.png")
 out_heatmap = os.path.join(out_dir, f"HB_hbond_heatmap_mean_occupancy_{system_name}.png")
-
 
 all_hb_time_df_csv = os.path.join(out_dir, f"HB_PLOT_all_hb_time_df_{system_name}.csv")
 summary_bar_df_csv = os.path.join(out_dir, f"HB_PLOT_summary_bar_df_{system_name}.csv")
@@ -403,148 +396,6 @@ def plot_hbonds_over_time_replicas(all_hb_time_df, out_file, system_color="#0c55
     fig.tight_layout()
     fig.savefig(out_file, bbox_inches="tight", dpi=300)
     plt.close(fig)
-
-
-
-# # Bar Plot Most persistent Hbonds (sorted highest → lowest occupancy)
-# def plot_hbond_occupancy(summary_bar_df, out_file, top=20, figsize=(14, 9)):
-#     """
-#     Custom horizontal grouped barplot:
-#     - y axis = ligand atoms only
-#     - bars centered around each ligand atom label
-#     - colors = protein partners
-#     - error bars = SD
-#     - dotted separator lines between ligand atoms
-#     """
-    
-#     if summary_bar_df.empty:
-#         print("No protein-ligand hbonds found.")
-#         return
-
-#     # keep top interactions by mean occupied time
-#     hb = (
-#         summary_bar_df
-#         .sort_values("mean_occupied_time_ns", ascending=False)
-#         .head(top)
-#         .copy()
-#     )
-
-#     # keep ligand atoms ordered by strongest interaction
-#     ligand_order = (
-#         hb.groupby("ligand_atom_role")["mean_occupied_time_ns"]
-#         .max()
-#         .sort_values(ascending=False)
-#         .index
-#         .tolist()
-#     )
-
-#     # stable color per protein partner
-#     partners = sorted(hb["protein_partner"].unique())
-#     palette = sns.color_palette("tab10", n_colors=len(partners))
-#     color_map = dict(zip(partners, palette))
-
-#     fig, ax = plt.subplots(figsize=figsize)
-
-#     group_gap = 1.4         # distance between ligand atom groups
-#     bar_height = 0.4       # thickness of each bar
-
-#     ytick_positions = []
-#     ytick_labels = []
-
-#     current_y = 0.0
-
-#     for lig in ligand_order:
-#         sub = hb[hb["ligand_atom_role"] == lig].copy()
-#         n = len(sub)
-
-#         # center the bars around the ligand label
-#         offsets = (np.arange(n) - (n - 1) / 2.0) * (bar_height * 1.3)
-
-#         center_y = current_y
-#         y_positions = center_y + offsets
-
-#         # sort within ligand atom by occupied time
-#         sub = sub.sort_values("mean_occupied_time_ns", ascending=False).reset_index(drop=True)
-
-#         for i, (_, row) in enumerate(sub.iterrows()):
-#             y = y_positions[i]
-#             width = row["mean_occupied_time_ns"]
-#             err = row["sd_occupied_time_ns"]
-#             lower = min(err, width)
-#             upper = err
-
-#             ax.barh(
-#                 y=y,
-#                 width=width,
-#                 height=bar_height,
-#                 color=color_map[row["protein_partner"]],
-#                 edgecolor="none",
-#                 label=row["protein_partner"]
-#             )
-
-#             ax.errorbar(
-#                 x=width,
-#                 y=y,
-#                 xerr=[[lower], [upper]],
-#                 fmt="none",
-#                 ecolor="black",
-#                 elinewidth=1.1,
-#                 capsize=3
-#             )
-
-#         # save y tick position at the exact center of the group
-#         ytick_positions.append(center_y)
-#         ytick_labels.append(lig)
-
-#         # # dotted separator line between groups
-#         # sep_y = center_y + group_gap / 2.0
-#         # ax.axhline(sep_y, color="gray", linestyle=(0, (4, 4)), linewidth=1, alpha=0.9)
-
-#         current_y += group_gap
-
-
-#     # remove last separator if you want cleaner bottom
-#     # ax.lines[-1].remove()
-
-#     ax.set_yticks(ytick_positions)
-#     ax.set_yticklabels(ytick_labels)
-
-#     ax.set_title(f"{top} primeiras liganções de hidrogênio proteína-ligante pelo tempo médio de ocupação", weight="bold")
-#     ax.set_xlabel("Tempo médio ocupado(ns)")
-#     ax.set_ylabel("Átomo do ligante")
-
-#     # deduplicate legend
-#     handles, labels = ax.get_legend_handles_labels()
-#     seen = set()
-#     uniq_handles = []
-#     uniq_labels = []
-#     for h, l in zip(handles, labels):
-#         if l not in seen:
-#             uniq_handles.append(h)
-#             uniq_labels.append(l)
-#             seen.add(l)
-
-#     ax.legend(uniq_handles, uniq_labels, title="Parceiro na proteína",
-#               bbox_to_anchor=(1.02, 1), loc="upper left")
-
-#     ax.invert_yaxis()   # strongest ligand atom at top
-#     fig.tight_layout()
-#     fig.savefig(out_file, bbox_inches="tight", dpi=300)
-#     plt.close(fig)
-
-#     # add SD error bars manually
-#     # for patch, (_, row) in zip(ax.patches, hb.iterrows()):
-#     #     x = patch.get_width()
-#     #     y = patch.get_y() + patch.get_height() / 2
-#     #     ax.errorbar(
-#     #         x=x,
-#     #         y=y,
-#     #         xerr=row["sd_occupied_time_ns"],
-#     #         fmt="none",
-#     #         ecolor="black",
-#     #         elinewidth=1,
-#     #         capsize=3
-#     #     )
 
 # Bar Plot Most persistent Hbonds (sorted highest → lowest occupancy)
 def plot_hbond_occupancy(summary_bar_df, out_file, top=20, figsize=(14, 9)):
