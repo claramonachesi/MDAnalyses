@@ -1,44 +1,16 @@
 """
 ProLIF Protein-Ligand Interaction Fingerprint Analysis
-=======================================================
-Two-stage script for analysing protein-ligand interaction fingerprints
-across multiple MD simulation systems (controls + test ligands), each
-with 3 replicas.
 
-STAGE 1: Compute per-replica ProLIF fingerprints and save to CSV.
-         Also computes Cα-based PCA coordinates for all systems (including apo).
-         Run this once per system — it reads the trajectories (slow).
-
-STAGE 2: Load all saved CSVs and produce all comparative plots.
-         No trajectory reading — fast, safe to re-run for plot tweaks.
-
-Interaction partners per frame:
-  - Protein residues + zinc ion  ↔  ligand  (all interaction types + water bridges)
-  - Membrane lipids              ↔  ligand  (hydrophobic, H-bond, VdW)
-
-Replica handling:
-  - Each replica is computed independently
-  - Frequencies are reported as mean ± SD across the 3 replicas
-  - Replicas are pooled only for PCA (all frames shown, colored by system)
-
-Apo system:
-  - Has no ligand → excluded from all fingerprint analyses
-  - Included in the conformational PCA (Cα coordinates)
-
-Dependencies:
-  MDAnalysis >= 2.4, prolif >= 2.0, rdkit, numpy, pandas,
-  scipy, scikit-learn, statsmodels, seaborn, matplotlib
+Created with the help of Biomni
 """
 
 
 ##############
 # Define all
 ##############
-#print("=" * 60)
-print("############################################################")
-print("###ProLIF Protein-Ligand Interaction Fingerprint Analysis###")
-print("############################################################")
-#print("=" * 60)
+print("##############################################################")
+print("### ProLIF Protein-Ligand Interaction Fingerprint Analysis ###")
+print("##############################################################")
 
 #%%
 # Imports
@@ -66,7 +38,6 @@ warnings.filterwarnings("ignore")  # suppress RDKit/ProLIF minor warnings
 #%% 
 # Changeable variables
 
-
 # Systems dictionary
 # Each entry defines one simulation system.
 # Keys:
@@ -81,218 +52,81 @@ warnings.filterwarnings("ignore")  # suppress RDKit/ProLIF minor warnings
 # NOTE: The apo system has no ligand_sel — set it to None.
 # NOTE: All systems must share the same protein residue numbering.
 
+base_path = "/path/to/MD/replicas"
+
 systems = {
 
     # Apo (no ligand)
     "APO": {
-        "psf": "/media/clara/HD_clara_4T/dinamica/apo_system/production_analyses/system_wi.psf",
+        "psf": f"{base_path}/system_wi.psf",
         "replicas": {
-            "Rep. 1": ["/media/clara/HD_clara_4T/dinamica/apo_system/production_analyses/prod_apo_rep1_1-400ns.dcd"],
+            "Rep. 1": [
+                f"{base_path}/prod_rep1_1.dcd",
+                f"{base_path}/prod_rep1_2.dcd",
+                ],
+
+            "Rep. 2": [
+                f"{base_path}/prod_rep2_1.dcd",
+                f"{base_path}/prod_rep2_2.dcd",
+            ],
             
-            "Rep. 2": ["/media/clara/HD_clara_4T/dinamica/apo_system/production_analyses/prod_apo_rep2_1.dcd",
-                     "/media/clara/HD_clara_4T/dinamica/apo_system/production_analyses/prod_apo_rep2_2.dcd"],
-            
-            "Rep. 3": ["/media/clara/HD_clara_4T/dinamica/apo_system/production_analyses/prod_apo_rep3_1-400ns.dcd"],
+            "Rep. 3": [
+                f"{base_path}/prod_rep3_1.dcd",
+                f"{base_path}/prod_rep3_2.dcd",
+                f"{base_path}/prod_rep3_3.dcd",
+            ], 
         },
         "color": "#f06510",   
         "role": "apo",
         "ligand_sel": None,   # no ligand
     },
 
-    # Control1: LPC C18:1 - Protein activator 1
+    # Control1: LPC
     "LPC": {
-        "psf": "/media/clara/HD_clara_4T/dinamica/lpc_system/production_analyses/system_lpc_wi.psf",
+        "psf": f"{base_path}/system_wi.psf",
         "replicas": {
-            "Rep. 1": ["/media/clara/HD_clara_4T/dinamica/lpc_system/production_analyses/prod_lpc_rep1_1-400ns.dcd"],
+            "Rep. 1": [
+                f"{base_path}/prod_rep1_1.dcd",
+                f"{base_path}/prod_rep1_2.dcd",
+                ],
 
-            "Rep. 2": ["/media/clara/HD_clara_4T/dinamica/lpc_system/production_analyses/prod_lpc_rep2_1-400ns.dcd"],
-
-            "Rep. 3": ["/media/clara/HD_clara_4T/dinamica/lpc_system/production_analyses/prod_lpc_rep3_1.dcd",
-                     "/media/clara/HD_clara_4T/dinamica/lpc_system/production_analyses/prod_lpc_rep3_2.dcd",
-                     "/media/clara/HD_clara_4T/dinamica/lpc_system/production_analyses/prod_lpc_rep3_3.dcd",
-                     "/media/clara/HD_clara_4T/dinamica/lpc_system/production_analyses/prod_lpc_rep3_4.dcd",
-                     "/media/clara/HD_clara_4T/dinamica/lpc_system/production_analyses/prod_lpc_rep3_5.dcd"],
+            "Rep. 2": [
+                f"{base_path}/prod_rep2_1.dcd",
+                f"{base_path}/prod_rep2_2.dcd",
+            ],
+            
+            "Rep. 3": [
+                f"{base_path}/prod_rep3_1.dcd",
+                f"{base_path}/prod_rep3_2.dcd",
+                f"{base_path}/prod_rep3_3.dcd",
+            ], 
         },
         "color": "#0c559f",  
         "role": "activator",
         "ligand_sel": "resname UNK",
     },
 
-    # Control: PAF C16:0 - Protein activator 2
-    "PAF": {
-        "psf": "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/system_paf_wi.psf",
+    # Test Ligand 1
+    "Molecule1": {
+        "psf": f"{base_path}/system_wi.psf",
         "replicas": {
-            "Rep. 1": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep1_1.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep1_2.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep1_3.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep1_4.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep1_5.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep1_6.dcd"],
+            "Rep. 1": [
+                f"{base_path}/prod_rep1_1.dcd",
+                f"{base_path}/prod_rep1_2.dcd",
+                ],
 
-            "Rep. 2": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep2_1.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep2_2.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep2_3.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep2_4.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep2_5.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep2_6.dcd",],
-
-            "Rep. 3": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep3_1.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep3_2.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/paf_system/production_analyses/prod_paf_rep3_3.dcd",],
-        },
-        "color": "#e31a1d",  
-        "role": "activator",
-        "ligand_sel": "resname UNL",
-    },
-
-    # Control: WEB 2086 - Protein Inhibitor
-    "WEB": {
-        "psf": "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/web_system/production_analyses/system_web_wi.psf",
-        "replicas": {
-            "Rep. 1": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/web_system/production_analyses/prod_web_rep1_1.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/web_system/production_analyses/prod_web_rep1_2.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/web_system/production_analyses/prod_web_rep1_3.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/web_system/production_analyses/prod_web_rep1_4.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/web_system/production_analyses/prod_web_rep1_5.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/web_system/production_analyses/prod_web_rep1_6.dcd",],
-
-            "Rep. 2": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/web_system/production_analyses/prod_web_rep2_1.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/web_system/production_analyses/prod_web_rep2_2.dcd",],
-
-            "Rep. 3": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/web_system/production_analyses/prod_web_rep3_1.dcd"],
-        },
-        "color": "#844793",  
-        "role": "inhibitor",
-        "ligand_sel": "resname UNL",
-    },
-
-    # MCM5 - Test Ligand 1
-    "MCM5": {
-        "psf": "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/system_mcm5_wi.psf",
-        "replicas": {
-            "Rep. 1": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/prod_mcm5_rep1_1.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/prod_mcm5_rep1_2.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/prod_mcm5_rep1_3.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/prod_mcm5_rep1_4.dcd",],
-
-            "Rep. 2": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/prod_mcm5_rep2_1.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/prod_mcm5_rep2_2.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/prod_mcm5_rep2_3.dcd",],
-
-            "Rep. 3": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/prod_mcm5_rep3_1.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/prod_mcm5_rep3_2.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/prod_mcm5_rep3_3.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm5_system/production_analyses/prod_mcm5_rep3_4.dcd",],
+            "Rep. 2": [
+                f"{base_path}/prod_rep2_1.dcd",
+                f"{base_path}/prod_rep2_2.dcd",
+            ],
+            
+            "Rep. 3": [
+                f"{base_path}/prod_rep3_1.dcd",
+                f"{base_path}/prod_rep3_2.dcd",
+                f"{base_path}/prod_rep3_3.dcd",
+            ], 
         },
         "color": "#368e48",   
-        "role": "test",
-        "ligand_sel": "resname UNK",
-    },
-
-    # MCM6 - Test Ligand 2
-    "MCM6": {
-        "psf": "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/system_mcm6_wi.psf",
-        "replicas": {
-            "Rep. 1": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/prod_mcm6_rep1_1.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/prod_mcm6_rep1_2.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/prod_mcm6_rep1_3.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/prod_mcm6_rep1_4.dcd",
-                     ],
-
-            "Rep. 2": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/prod_mcm6_rep2_1.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/prod_mcm6_rep2_2.dcd",],
-
-            "Rep. 3": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/prod_mcm6_rep3_1.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/prod_mcm6_rep3_2.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/prod_mcm6_rep3_3.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/prod_mcm6_rep3_4.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm6_system/production_analyses/prod_mcm6_rep3_5.dcd",],
-        },
-        "color": "#8d2d00",   
-        "role": "test",
-        "ligand_sel": "resname UNK",
-    },
-
-    # # MCM8 - Test Ligand 3
-    # "MCM8": {
-    #     "psf": "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/system_test3.psf",
-    #     "replicas": {
-    #         "Rep. 1": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/traj_test3_rep1.dcd"],
-
-    #         "Rep. 2": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/traj_test3_rep2.dcd"],
-
-    #         "Rep. 3": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/traj_test3_rep3.dcd"],
-    #     },
-    #     "color": "#a1ff0a",   
-    #     "role": "test",
-    #     "ligand_sel": "resname UNK",
-    # },
-
-    # MCM12 - Test Ligand 4
-    "MCM12": {
-        "psf": "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm12_system/production_analyses/system_mcm12_wi.psf",
-        "replicas": {
-            "Rep. 1": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm12_system/production_analyses/prod_mcm12_rep1_1.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm12_system/production_analyses/prod_mcm12_rep1_2.dcd",],
-
-            "Rep. 2": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm12_system/production_analyses/prod_mcm12_rep2_1.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm12_system/production_analyses/prod_mcm12_rep2_2.dcd",],
-
-            "Rep. 3": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm12_system/production_analyses/prod_mcm12_rep3_1.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm12_system/production_analyses/prod_mcm12_rep3_2.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm12_system/production_analyses/prod_mcm12_rep3_3.dcd",],
-        },
-        "color": "#b81f80",   
-        "role": "test",
-        "ligand_sel": "resname UNK",
-    },
-
-    # MCM13 - Test Ligand 5
-    "MCM13": {
-        "psf": "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm13_system/production_analyses/system_mcm13_wi.psf",
-        "replicas": {
-            "Rep. 1": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm13_system/production_analyses/prod_mcm13_rep1_1.dcd"],
-
-            "Rep. 2": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm13_system/production_analyses/prod_mcm13_rep2_1.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm13_system/production_analyses/prod_mcm13_rep2_2.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm13_system/production_analyses/prod_mcm13_rep2_3.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm13_system/production_analyses/prod_mcm13_rep2_4.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm13_system/production_analyses/prod_mcm13_rep2_5.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm13_system/production_analyses/prod_mcm13_rep2_6.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm13_system/production_analyses/prod_mcm13_rep2_7.dcd",
-                     "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm13_system/production_analyses/prod_mcm13_rep2_8.dcd",],
-
-            "Rep. 3": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm13_system/production_analyses/prod_mcm13_rep3_1.dcd"],
-        },
-        "color": "#ffd92f",  
-        "role": "test",
-        "ligand_sel": "resname UNK",
-    },
-
-    # MCM16 - Test Ligand 6
-    "MCM16": {
-        "psf": "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/system_test6.psf",
-        "replicas": {
-            "Rep. 1": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep1_1.dcd",
-                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep1_2.dcd",
-                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep1_3.dcd",
-                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep1_4.dcd",
-                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep1_5.dcd",
-                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep1_6.dcd",
-                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep1_7.dcd",
-                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep1_8.dcd",],
-
-            "Rep. 2": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep2_1.dcd",
-                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep2_2.dcd",
-                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep2_3.dcd",
-                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep2_4.dcd",],
-
-            "Rep. 3": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep3_1.dcd",
-                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep3_2.dcd",
-                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep3_3.dcd",
-                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep3_4.dcd",],
-        },
-        "color": "#00cab1",  
         "role": "test",
         "ligand_sel": "resname UNK",
     },
@@ -300,39 +134,34 @@ systems = {
 
 # Control system names (used in differential analysis, Plot F)
 #    These are the systems that test ligands will be compared against.
-control_systems = ["LPC", "PAF", "WEB"]
-
+control_systems = ["LPC",]
 
 # Output directory
-out_dir = "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/production_analyses/out_analyses/ProLIF"
-
-
-
-#%% 
-# Fixed variables — analysis parameters
-
-# Shared selections (same across all systems)
+out_dir = f"{base_path}/out_analyses/Fingerprints"
 
 # Zinc ion selection string (MDAnalysis syntax)
 zinc_sel = "resname ZN2"
 
 # Lipid selection string — all lipid residue names in your membrane
 lipid_sel = "resname CHL1 SLPI DSM ERG POPC PLPS DOPE PSPG CER2 POGL"
-# lipid_sel = "resname SLPI DSM POPC PLPS DOPE PSPG CER2 POGL" # no Sterol - RDKit does deal well with them
+
+# Cavity definition
+cavity_residues = [1, 2, 3,] #modify for your cavity's residue numbers
+
+# Handle simulation time correctly
+timestep_fs = 2 #modify for your time step
+dcdfreq = 5000  #modify for your save frenquecy
+
+# Maximum number of frames to analyse per replica (set to None to use all frames)
+max_frames = 40000
+
+#%% 
+# Fixed variables — analysis parameters
 
 # Water selection only within 5 Å of the ligand at each frame — needed for water-bridge detection
 water_sel = "resname TIP3"
 
-
-# Cavity residues
-# List of residue numbers (integers) that define the binding cavity.
-# Used in Stage 2 to filter heatmap columns to cavity-only views.
-cavity_residues = [16, 17, 126, 130, 133, 134, 150, 153, 154, 157, 207, 210, 211, 214, 215, 218, 219, 249, 252, 253, 255, 256, 257, 259, 260, 262, 310, 311, 314, 315, 318]
-
-
 # Handle simulation time correctly
-timestep_fs = 2       # integration timestep in femtoseconds
-dcdfreq     = 5000    # frames saved every N steps
 frame_dt_ns = timestep_fs * dcdfreq / 1e6   # time per frame in ns (0.01 ns)
 frame_dt_ps = frame_dt_ns * 1000.0          # time per frame in ps (10 ps)
 
@@ -351,7 +180,6 @@ lipid_interactions = [
     "HBDonor", "HBAcceptor", "Hydrophobic", #"VdWContact",
 ]
 
-
 # Colour palette for interaction types
 # Used in bar charts and stacked bar plots.
 interaction_colors = {
@@ -369,7 +197,6 @@ interaction_colors = {
     "WaterBridge":  "#00CED1",
 }
 
-
 # Analysis thresholds
 # Minimum mean frequency (across replicas) to include an interaction in plots.
 freq_threshold       = 0.05   # 5% of frames — filters out very transient contacts
@@ -383,15 +210,12 @@ replica_corr_warning = 0.70
 top_n_interactions   = 20
 # Number of top PCA loadings to show in the loadings bar chart (Plot D2).
 top_n_loadings       = 20
-# Maximum number of frames to analyse per replica (set to None to use all frames)
-max_frames = 40000
 # Stride for ProLIF fingerprint computation (1 = every frame, 5 = every 5th frame)
 prolif_stride = 10
 
 # Seaborn
 sns.set_context("paper")
 sns.set_style("whitegrid", {"grid.color": "#F0F0F0"})
-
 
 # Output subdirectories
 fp_dir        = os.path.join(out_dir, "fingerprints")   # Stage 1 CSVs
@@ -443,7 +267,6 @@ def load_universe(psf, dcd_list):
         # Multiple DCDs per replica: MDAnalysis concatenates them in order
         u = mda.Universe(psf, *dcd_list)
     return u
-
 
 def compute_prolif_fingerprint(u, ligand_sel, zinc_sel, lipid_sel, water_sel, n_frames=None):
     """
@@ -692,7 +515,6 @@ def run_system_fingerprints(system_name, system_info):
 
     return replica_dfs
 
-
 def compute_ca_pca_coords(system_name, system_info):
     """
     Compute Cα coordinate PCA for one system (all replicas concatenated).
@@ -789,7 +611,6 @@ def load_all_fingerprints():
         print(f"  Loaded: {sname}  ({len(df)} frames, {len(df.columns)-4} features)")
     return all_fps
 
-
 def get_feature_columns(df):
     """
     Return only the interaction feature columns (exclude metadata columns).
@@ -798,7 +619,6 @@ def get_feature_columns(df):
     """
     meta_cols = {"system", "replica", "frame", "time_ns"}
     return [c for c in df.columns if c not in meta_cols]
-
 
 def compute_per_replica_frequencies(df):
     """
@@ -819,7 +639,6 @@ def compute_per_replica_frequencies(df):
         .mean()   # mean over frames within each replica
     )
     return rep_freqs
-
 
 def compute_system_frequency_stats(df):
     """
@@ -842,7 +661,6 @@ def compute_system_frequency_stats(df):
     mean_freq = rep_freqs.mean(axis=0)
     std_freq  = rep_freqs.std(axis=0, ddof=1)   # sample SD (ddof=1)
     return mean_freq, std_freq
-
 
 def align_columns(fps_dict):
     """
@@ -883,7 +701,6 @@ def align_columns(fps_dict):
 
     return aligned, all_feat_cols
 
-
 def filter_cavity_columns(feat_cols, cavity_residues):
     """
     Filter feature column names to those involving cavity residues.
@@ -910,7 +727,6 @@ def filter_cavity_columns(feat_cols, cavity_residues):
         if len(parts) >= 3 and parts[-2] in cavity_set:
             cavity_cols.append(col)
     return cavity_cols
-
 
 def get_interaction_type(col_name):
     """
@@ -1043,7 +859,6 @@ def plot_A_heatmap(fps_dict, all_feat_cols, systems, plot_dir):
                   "Frequência de interação - reasíduos da cavidade + contatos lipídicos",
                   "plot_A3_heatmap_cavity_lipid.png", row_colors)
 
-
 def plot_B_top_interactions(fps_dict, systems, plot_dir):
     """
     Plot B — Top N interactions bar chart, one subplot per system.
@@ -1153,7 +968,6 @@ def plot_B_top_interactions(fps_dict, systems, plot_dir):
     plt.close(fig_grid)
     print(f"    Saved grid: {grid_path}")
 
-
 def plot_C_replica_consistency(fps_dict, systems, plot_dir):
     """
     Plot C — Replica consistency heatmap (3×3 Pearson correlation matrix).
@@ -1223,7 +1037,6 @@ def plot_C_replica_consistency(fps_dict, systems, plot_dir):
     fig.savefig(out_path, dpi=150, bbox_inches="tight")
     plt.close(fig)
     print(f"    Saved: {out_path}")
-
 
 def plot_D_pca_fingerprints(fps_dict, all_feat_cols, systems, pca_coord_dir, plot_dir):
     """
@@ -1445,7 +1258,6 @@ def plot_D_pca_fingerprints(fps_dict, all_feat_cols, systems, pca_coord_dir, plo
         plt.close(fig)
         print(f"    Saved: {out_path}")
 
-
 def plot_E_interaction_type_breakdown(fps_dict, systems, plot_dir):
     """
     Plot E — Stacked bar chart of interaction type breakdown per system.
@@ -1521,7 +1333,6 @@ def plot_E_interaction_type_breakdown(fps_dict, systems, plot_dir):
     fig.savefig(out_path, dpi=150, bbox_inches="tight")
     plt.close(fig)
     print(f"    Saved: {out_path}")
-
 
 def plot_F_differential(fps_dict, systems, control_systems, diff_dir, plot_dir):
     """
@@ -1682,7 +1493,6 @@ def plot_F_differential(fps_dict, systems, control_systems, diff_dir, plot_dir):
         plt.close(fig)
         print(f"    Saved: {out_path}")
 
-
 def plot_G_lipid_interactions(fps_dict, systems, plot_dir):
     """
     Plot G — Lipid–ligand interaction frequency summary.
@@ -1790,8 +1600,6 @@ def plot_G_lipid_interactions(fps_dict, systems, plot_dir):
     print(f"    Saved grid: {grid_path}")
 
 
-
-
 ##############
 # Run the script
 ##############
@@ -1829,11 +1637,8 @@ print("  You can now run Cell 8 onwards without re-reading trajectories.")
 print("=" * 60)
 
 
-
 # Load fingerprint CSVs and align columns
-
 # Loads saved fingerprint CSVs for all systems and aligns feature columns.
-
 
 print("\n" + "=" * 60)
 print("  Loading fingerprint CSVs...")
