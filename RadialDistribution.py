@@ -1,19 +1,15 @@
 """
-Análise de distribuição radial 2D (lateral) entre a proteína e cada classe de lipídio
-Proteína como referência central; RDF calculado no plano XY (lateral à membrana)
-Separação por folheto (superior/inferior) usando média Z dos fosfatos como midplane
-3 janelas temporais: início (0-100 ns), meio (150-250 ns), fim (300-400 ns)
-3 réplicas: resultados salvos por réplica e agregados (média ± DP)
+Lipids Radial 2D Distribution Analysis
 
-conda activate mdanalyses
+Created with the help of Biomni
 """
 
 ##############
 # Define all
 ##############
-print("######################################")
+print("############################################")
 print("### Running Radial Distribution analysis ###")
-print("######################################\n\n")
+print("############################################\n\n")
 print("Imports, defining Variables and Functions\n\n")
 
 #%%
@@ -23,98 +19,67 @@ import os
 import numpy as np
 import pandas as pd
 import MDAnalysis as mda
-from MDAnalysis.transformations import fit_rot_trans
-from lipyphilic.leaflets.assign_leaflets import AssignLeaflets  # kept for potential future use
 import matplotlib.pyplot as plt
 import seaborn as sns
 import matplotlib.colors as mcolors
-from matplotlib.colors import LinearSegmentedColormap
-
 
 #%%
 # Changeable variables
 
-# Set system info
-system_name = "APO"
-system_color = "#f06510"
-path_dcd = "/media/clara/HD_clara_4T/dinamica/apo_system/production_analyses"
+# Set system infos
+system_name = "LPC"
+system_color = "#0c559f"
+base_path = "/path/to/MD/replicas"
 
+#you can use dessolvated trajectories
 replicas = {
-    "Rep. 1": [
-        f"{path_dcd}/traj_nosolv-wi_rep1.dcd",
-    ],
-    "Rep. 2": [
-        f"{path_dcd}/traj_nosolv-wi_rep2.dcd",
-    ],
-    "Rep. 3": [
-        f"{path_dcd}/traj_nosolv-wi_rep3.dcd",
-    ],
+    "Rep. 1": [f"{base_path}/traj_lpc_nosolv_rep1.dcd"],
+
+    "Rep. 2": [f"{base_path}/traj_lpc_nosolv_rep2.dcd"],
+
+    "Rep. 3": [f"{base_path}/traj_lpc_nosolv_rep3.dcd"]
 }
 
-# Reference desolv PSF
-psf_path = f"{path_dcd}/system.psf"
+# Reference desolvated PSF
+psf_path = f"{base_path}/system_lpc.psf"
 
 # Output directory
-out_dir = f"{path_dcd}/out_analyses/"
+out_dir = f"{base_path}/out_analyses/"
 
+# All lipid residues 
+all_lipids = ["CHL1", "POPC", ]
+
+# Select lipid's headgroup atom name
+lipid_headgroups = {
+    "POPC": "P",
+    "CHL1": "O3",
+}
+
+# Phospholipids selection
+phospholipid_resnames = ["POPC"]
+
+# Handle simulation time correctly
+timestep_fs = 2 #modify for your time step
+dcdfreq = 5000  #modify for your save frenquecy
 
 #%%
 # Fixed variables
 
-# Lipid definitions
-
-# All lipid resnames present in the membrane (used for leaflet assignment)
-all_lipids = ["CHL1", "SLPI", "DSM", "ERG", "POPC", "PLPS", "DOPE", "PSPG", "CER2", "POGL"]
-
-# Dict mapping each lipid class to its headgroup atom name - Used to select one representative atom per lipid molecule for the RDF
-lipid_headgroups = {
-    "POPC": "P",    # phosphocholine phosphorus
-    "PLPS": "P",    # phosphoserine phosphorus
-    "DOPE": "P",    # phosphoethanolamine phosphorus
-    "PSPG": "P",    # phosphoglycerol phosphorus
-    "SLPI": "P",    # phosphoinositol phosphorus
-    "DSM":  "P",    # dihydrosphingomyelin phosphorus
-    "CER2": "O3",   # ceramide C1 hydroxyl oxygen
-    "CHL1": "O3",   # cholesterol hydroxyl oxygen
-    "ERG":  "O3",   # ergosterol hydroxyl oxygen
-    "POGL": "O11",  # diacylglycerol glycerol oxygen
-}
-
-# Phospholipid resnames whose P atoms define the bilayer midplane Z
-# These all sit at the same interfacial depth → unbiased midplane estimate
-# Sterols, ceramide, and DAG sit at different depths and are excluded here
-phospholipid_resnames = ["POPC", "PLPS", "DOPE", "PSPG", "SLPI", "DSM"]
-
-# MDAnalysis selection string for midplane Z calculation
-# Selects only the phosphorus atoms of phospholipids
+# Select phospholipids headgroup atoms
 midplane_sel = (
     f"resname {' '.join(phospholipid_resnames)} and name P"
 )
 
-
-# Protein selection
-
-# Full protein selection (used for COM calculation)
+# Full protein selection
 prot_sel = "segid PROA and protein"
 
-
-# Time windows
-# Each window is defined as (start_frame, end_frame, label)
-# frame_dt_ns = 0.01 ns/frame → 1 ns = 100 frames
-# begin : 0–100 ns   → frames 0–9,999
-# mid   : 150–250 ns → frames 15,000–24,999
-# end   : 300–400 ns → frames 30,000–39,999
-# Gaps between windows are intentional to avoid transition-zone contamination
-
 time_windows = {
-    "begin": (0,     9_999),
-    "mid":   (15_000, 24_999),
-    "end":   (30_000, 39_999),
+    "begin": (0,     9_999), # 0–100 ns
+    "mid":   (15_000, 24_999), # 150–250 ns
+    "end":   (30_000, 39_999),# 300–400 ns
 }
 
-# Simulation time parameters
-timestep_fs  = 2       # integration timestep in femtoseconds
-dcdfreq      = 5000    # frames saved every N steps
+# Handle simulation time correctly
 frame_dt_ns  = timestep_fs * dcdfreq / 1e6   # 0.01 ns per saved frame
 frame_dt_ps  = frame_dt_ns * 1000.0          # 10 ps per saved frame
 
@@ -130,16 +95,6 @@ sns.set_style("whitegrid", {"grid.color": "#F0F0F0"})
 # Output names
 # CSV subfolder (created at runtime if it doesn't exist)
 csv_dir = os.path.join(out_dir, "csv")
-
-# Per-replica CSV template:
-#   csv/rdf_<LIPID>_<LEAFLET>_<WINDOW>_<REPLICA>.csv  →  columns: r_A, gr
-# Aggregated CSV template:
-#   csv/rdf_<LIPID>_<LEAFLET>_<WINDOW>_ALLREPS.csv    →  columns: r_A, gr_mean, gr_std, gr_Rep1, gr_Rep2, gr_Rep3
-
-# Per-lipid PNG template:
-#   rdf_<LIPID>_<system_name>.png
-#   Layout: 2 rows (upper/lower leaflet) × 3 columns (begin/mid/end)
-
 
 #%%
 # Define Functions
@@ -491,7 +446,7 @@ def plot_rdf_lipid(lipid, system_name, system_color, replica_labels,
     sns.set_context("paper")
     sns.set_style("whitegrid", {"grid.color": "#F0F0F0"})
 
-# Dicionários de tradução e mapeamento
+    # Dicionários de tradução e mapeamento
     traducao_leaflet = {"upper": "Folheto superior", "lower": "Folheto inferior"}
     traducao_window = {"begin": "Início (0-100 ns)", "mid": "Meio (150-250 ns)", "end": "Fim (300-400 ns)"}
     
@@ -501,7 +456,7 @@ def plot_rdf_lipid(lipid, system_name, system_color, replica_labels,
     # Lista para acumular os DataFrames parciais
     dfs_to_combine = []
 
-    # 1. Carregamento dos dados
+    # Carregamento dos dados
     for leaflet in leaflets:
         for window in windows:
             fname = f"RD_{lipid}_{leaflet}_{window}_ALLREPS.csv"
@@ -544,7 +499,7 @@ def plot_rdf_lipid(lipid, system_name, system_color, replica_labels,
     # Une tudo em um único DataFrame
     df_plot = pd.concat(dfs_to_combine, ignore_index=True)
 
-    # 2. Configurações estéticas cruciais para imitar a imagem (Sem bordas escuras)
+    # Configurações estéticas cruciais para imitar a imagem (Sem bordas escuras)
     # Usamos o estilo 'whitegrid' e customizamos para clarear os eixos envolventes
     sns.set_theme(
         style="whitegrid", 
@@ -570,7 +525,7 @@ def plot_rdf_lipid(lipid, system_name, system_color, replica_labels,
     }
     palette_dict["Mean"] = system_color
 
-    # 3. Plotagem usando sns.relplot
+    # Plotagem usando sns.relplot
     g = sns.relplot(
         data=df_plot,
         x="r",
@@ -592,7 +547,7 @@ def plot_rdf_lipid(lipid, system_name, system_color, replica_labels,
         legend=False # Desativamos a legenda automática interna para customizá-la fora de tudo
     )
 
-    # 4. Customização interna de cada painel (Média, desvio padrão e linha g(r)=1)
+    # Customização interna de cada painel (Média, desvio padrão e linha g(r)=1)
     def annotate_facet(data, **kwargs):
         ax = plt.gca()
         # Linha pontilhada fina de referência
@@ -615,7 +570,7 @@ def plot_rdf_lipid(lipid, system_name, system_color, replica_labels,
 
     g.map_dataframe(annotate_facet)
 
-    # 5. Ajustes finos de Layout, Títulos de Eixo e Legenda Externa
+    # Ajustes finos de Layout, Títulos de Eixo e Legenda Externa
     g.set_titles(col_template="{col_name}", row_template="") # Remove títulos automáticos das linhas
     g.set_axis_labels("r (Å)", "g(r)")
 
@@ -657,6 +612,7 @@ def plot_rdf_lipid(lipid, system_name, system_color, replica_labels,
     g.savefig(out_path, dpi=300, bbox_inches="tight") # 'bbox_inches="tight"' garante que a legenda externa não seja cortada
     plt.close()
 
+
 ##############
 # Run the script
 ##############
@@ -671,8 +627,6 @@ os.makedirs(out_dir, exist_ok=True)
 os.makedirs(csv_dir, exist_ok=True)
 
 # Compute a single global r_max across ALL replicas and ALL windows
-# This ensures every per-replica CSV has the same number of bins,
-# which is required for np.stack() in aggregate_replica_rdfs().
 print("Computing global r_max across all replicas and windows...")
 
 global_r_max_values = []
@@ -739,7 +693,6 @@ print("\n\nAll replicas done.\n")
 
 #%%
 # Save aggregated CSVs (mean ± SD across replicas)
-# Run this block after all replicas have been processed above
 
 print("Aggregating across replicas...\n")
 
@@ -762,7 +715,6 @@ print("Aggregation complete. ALLREPS CSVs saved.\n")
 #%%
 # Plot the graphs
 # This block reads only from ALLREPS CSVs — no in-memory variables required.
-# Re-run this block independently at any time to adjust plot aesthetics.
 
 print("Plotting\n")
 
@@ -782,5 +734,3 @@ for lipid in lipid_headgroups:
 
 print(f"\nDone with Radial Distribution — {system_name}")
 print(f"Outputs saved at {out_dir} as \"RD_[...]\"")
-
-# %%
