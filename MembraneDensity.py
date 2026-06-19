@@ -962,11 +962,5 @@ plot_leaflet_density_profiles(
     title=f"Perfis de densidade nos folhetos no eixo z — {system_name}"
 )
 
-# plot_metric_distributions_replicas(
-#     df_metric_rep_summary,
-#     out_metric_current_png_template,
-#     out_metric_current_html_template,
-# )
-
 print(f"\nDone with Membrane Density — {system_name}")
 print(f"Outputs saved at {out_dir} as \"MD_[...]\"")
