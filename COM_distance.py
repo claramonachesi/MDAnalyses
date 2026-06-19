@@ -40,6 +40,7 @@ ligand_sel = "segid LPCA"
 system_color = "#0c559f"
 base_path = "/path/to/MD/replicas"
 
+#you can use dessolvated trajectories
 replicas = {
     "Rep. 1": [f"{base_path}/traj_lpc_nosolv_rep1.dcd"],
     "Rep. 2": [f"{base_path}/traj_lpc_nosolv_rep2.dcd"],
