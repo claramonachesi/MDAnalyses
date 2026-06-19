@@ -54,17 +54,17 @@ psf_path = f"{base_path}/system_lpc.psf"
 out_dir = f"{base_path}/out_analyses/"
 
 # Cavity definition
-cavity_resids = "1 2 3 4 " #modify for your cavity's residue numbers
+cavity_resids = "16 17 126 130 133 134 150 153 154 157 207 210 211 214 215 218 219 249 252 253 255 256 257 259 260 262 310 311 314 315 318" #modify for your cavity's residue numbers
 cavity_sel = f"segid PROA and resid {cavity_resids}"
 
 # TM helices definition
-tm_selection = "segid PROA and backbone and resid 1:3 10:15 16:20" #modify for your TM helices residue number ranges
+tm_selection = "segid PROA and backbone and resid 44:64 114:136 149:170 179:201 211:228 240:267 312:330" #modify for your TM helices residue number ranges
 
 # Headgroups selection
-lipid_heads_sel = ("(resname POPC and name P) or (resname CHL1 and name O3)") #modify for your lipid selections
+lipid_heads_sel = ("(resname POPC PLPS DOPE PSPG SLPI POGL DSM and name P) or (resname CER2 CHL1 ERG and name O3)") #modify for your lipid selections
 
 # Intrecellular resids
-intracellular_sel = "segid PROA and resid 1:15" #modify for your intracelular segment
+intracellular_sel = "segid PROA and resid 280:297" #modify for your intracelular segment
 
 # Handle simulation time correctly
 timestep_fs = 2 #modify for your time step
