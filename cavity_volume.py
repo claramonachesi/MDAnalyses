@@ -1,13 +1,12 @@
 """
-Análise do volume da cavidade ao longo da simulação
-Cálculo simples da casca convexa criada pelos resíduos da cavidade
+Cavity's volume analysis (with Convex Hull)
 """
 
 ##############
 # Define all
 ##############
 print("######################################")
-print("###Running Cavity Volume analysis###")
+print("### Running Cavity Volume analysis ###")
 print("######################################\n\n")
 print("Imports, definning Variables and Functions\n\n")
 
@@ -21,7 +20,6 @@ import pandas as pd
 import MDAnalysis as mda
 import matplotlib.pyplot as plt
 from scipy.spatial import ConvexHull
-#Convex Hull = casca convexa
 from MDAnalysis.transformations import fit_rot_trans
 import seaborn as sns
 
@@ -30,42 +28,39 @@ import seaborn as sns
 # Changble variables
 
 # Set system infos
-system_name = "APO"
-system_color = "#f06510"
-path_dcd = "/media/clara/HD_clara_4T/dinamica/apo_system/production_analyses"
+system_name = "LPC"
+ligand_sel = "segid LPCA"
+system_color = "#0c559f"
+base_path = "/path/to/MD/replicas"
 
 replicas = {
-    "Rep. 1": [
-        f"{path_dcd}/traj_nosolv-wi_rep1.dcd",
-    ],
-    "Rep. 2": [
-        f"{path_dcd}/traj_nosolv-wi_rep2.dcd",
-    ],
-    "Rep. 3": [
-        f"{path_dcd}/traj_nosolv-wi_rep3.dcd",
-    ],
+    "Rep. 1": [f"{base_path}/traj_lpc_nosolv_rep1.dcd"],
+    "Rep. 2": [f"{base_path}/traj_lpc_nosolv_rep2.dcd"],
+    "Rep. 3": [f"{base_path}/traj_lpc_nosolv_rep3.dcd"]
 }
 
-# Reference desolv PSF
-psf_path = f"{path_dcd}/system.psf"
-
+# Reference desolvated PSF
+psf_path = f"{base_path}/system_lpc.psf"
 
 # Output directory
-out_dir = f"{path_dcd}/out_analyses/"
+out_dir = f"{base_path}/out_analyses/"
+
+# Cavity definition
+cavity_resids = "1 2 3 4 " #modify for your cavity's residue numbers
+
+# TM helices definition
+tm_selection = "segid PROA and backbone and resid 1:3 10:15 16:20" #modify for your TM helices residue number ranges
+
+# Handle simulation time correctly
+timestep_fs = 2 #modify for your time step
+dcdfreq = 5000  #modify for your save frenquecy
+
 
 
 #%%
 # Set variables
 
-#cavity definition
-cavity_resids = "16 17 126 130 133 134 150 153 154 157 207 210 211 214 215 218 219 249 252 253 255 256 257 259 260 262 310 311 314 315 318"
-
-# TM helices definition
-tm_selection = "segid PROA and backbone and resid 44:64 114:136 149:170 179:201 211:228 240:267 312:330"
-
 # Handle simulation time correctly
-timestep_fs = 2
-dcdfreq = 5000
 frame_dt_ns = timestep_fs * dcdfreq / 1e6   # 0.01 ns per frame
 frame_dt_ps = frame_dt_ns * 1000.0          # 10 ps per frame
 
@@ -148,7 +143,6 @@ def apply_alignment_transform(u, ref_u, align_sel):
     u.trajectory.add_transformations(transform)
 
     return u
-
 
 def lighten_color(hex_color, factor=0.5):
     """
