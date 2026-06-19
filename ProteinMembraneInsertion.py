@@ -63,7 +63,7 @@ out_dir = f"{base_path}/out_analyses/"
 segid = "PROA"
 
 # Membrane lipids
-lipid_resnames = ("CHL1","POPC") #modify with your lipid selection
+lipid_resnames = ("CER2", "POGL", "POPC", "DOPE", "PSPG", "SLPI", "PLPS", "DSM", "CHL1", "ERG") #modify with your lipid selection
 
 # Handle simulation time correctly
 timestep_fs = 2 #modify for your time step
