@@ -1,18 +1,12 @@
 """
-Análise de espessura da membrana com o LiPyPhilic - https://lipyphilic.readthedocs.io/en/latest/reference/analysis/z_thickness.html#module-lipyphilic.analysis.z_thickness
+Membrane Thickness analysis (mean distance between leaflets)
 
-conda activate mdanalyses
-
-
-Analisa Espessura da membrana (distância média entre os lipídios em ambos folhetos) e
-Decompose thickness by leaflet and Correlate thickness with protein–lipid contacts e
-lag correlation scan (contacts leading thickness or vice versa)
-
+Created with the help of ChatGPT
 """
 
-print("#########################################")
-print("###Running Membrane Thickness analysis###")
-print("#########################################\n\n")
+print("###########################################")
+print("### Running Membrane Thickness analysis ###")
+print("###########################################\n\n")
 print("Imports, definning Variables and Functions\n\n")
 
 #%%
@@ -35,43 +29,40 @@ import matplotlib.patches as mpatches
 # Changable variables
 
 # Set system infos
-system_name = "APO"
-system_color = "#f06510"
-path_dcd = "/media/clara/HD_clara_4T/dinamica/apo_system/production_analyses"
+system_name = "LPC"
+system_color = "#0c559f"
+base_path = "/path/to/MD/replicas"
 
+#you can use dessolvated trajectories
 replicas = {
-    "Rep. 1": [
-        f"{path_dcd}/traj_nosolv-wi_rep1.dcd",
-    ],
-    "Rep. 2": [
-        f"{path_dcd}/traj_nosolv-wi_rep2.dcd",
-    ],
-    "Rep. 3": [
-        f"{path_dcd}/traj_nosolv-wi_rep3.dcd",
-    ],
+    "Rep. 1": [f"{base_path}/traj_lpc_nosolv_rep1.dcd"],
+
+    "Rep. 2": [f"{base_path}/traj_lpc_nosolv_rep2.dcd"],
+
+    "Rep. 3": [f"{base_path}/traj_lpc_nosolv_rep3.dcd"]
 }
 
-# Reference desolv PSF
-psf_path = f"{path_dcd}/system.psf"
-
+# Reference desolvated PSF
+psf_path = f"{base_path}/system_lpc.psf"
 
 # Output directory
-out_dir = f"{path_dcd}/out_analyses/"
-
-
-#%%
-# Variables definition
+out_dir = f"{base_path}/out_analyses/"
 
 ## Global membrane thickness comparison
-
-#seleção usando apenas POPC + DOPE - p/ análise mais "básica"
 popc_dope = ["POPC", "DOPE"]
-#seleção usando todos os fosfolipídios - p/ análise mais "robusta"
-all_phospho = ["POPC", "DOPE", "SLPI", "PSPG", "PLPS"]
-# ^Faz isso pq o clássico da literatura é POPC + DOPE, mas os outros podem ter impacto (mostra que a membrana não é homogênea)
+# All phospholipids
+all_phospho = ["POPC", "DOPE", "PLPS"]
 # Sterol selection
-cholesterol = ["CHL1", "ERG"]
+cholesterol = ["CHL1"]
 
+# Handle simulation time correctly
+timestep_fs = 2 #modify for your time step
+dcdfreq = 5000  #modify for your save frenquecy
+
+#%%
+# Fixed variables
+
+## Global membrane thickness comparison
 
 # Phosphate headgroups (CHARMM naming)
 p_sel_all = f"resname {' '.join(all_phospho)} and name P"
@@ -82,17 +73,13 @@ CONTACT_CUTOFF_A = 4.5
 # Protein heavy atoms
 protein_sel = "segid PROA and not name H*"
 
-# Handling time
-timestep_fs = 2
-dcdfreq = 5000
+# Handle simulation time correctly
 frame_dt_ns = timestep_fs * dcdfreq / 1e6   # 0.01 ns per frame
 frame_dt_ps = frame_dt_ns * 1000.0          # 10 ps per frame
-
 
 # Seaborn
 sns.set_context("paper")
 sns.set_style("whitegrid", {"grid.color": "#F0F0F0"})
-
 
 # Out Names
 out_thick_violin = os.path.join(out_dir, f"MT_thickness_violin_{system_name}.png")
@@ -102,7 +89,6 @@ out_diff_time = os.path.join(out_dir, f"MT_thickness_delta_timeseries_{system_na
 out_leaf_mean_z = os.path.join(out_dir, f"MT_leaflet_mean_z_timeseries_{system_name}.png")
 out_leaf_thick = os.path.join(out_dir, f"MT_mean_phosp_z_position_by_leaflet_{system_name}.png")
 out_lag_corr = os.path.join(out_dir, f"MT_lagcorr_contacts_allP_vs_thickness_{system_name}.png")
-
 
 df_global_mean_csv     = os.path.join(out_dir, f"MT_df_global_mean_{system_name}.csv")
 df_all_phos_mean_csv   = os.path.join(out_dir, f"MT_df_all_phos_mean_{system_name}.csv")
@@ -158,24 +144,6 @@ def run_memb_thickness(universe: mda.Universe,
 
     return df_thick, leaflets, mt
 
-# # Set midplane
-# def leaflet_thickness_from_P(P_positions_z: np.ndarray) -> tuple[float, float, float]:
-#     """
-#     Split leaflets by midplane (median z) and return:
-#       z_upper_mean, z_lower_mean, thickness (upper - lower)
-#     """
-#     z_mid = np.median(P_positions_z)
-#     upper = P_positions_z[P_positions_z >= z_mid]
-#     lower = P_positions_z[P_positions_z < z_mid]
-
-#     # If something goes wrong (e.g., PBC split), avoid NaNs killing everything
-#     if upper.size == 0 or lower.size == 0:
-#         return np.nan, np.nan, np.nan
-
-#     z_upper = float(np.mean(upper))
-#     z_lower = float(np.mean(lower))
-#     return z_upper, z_lower, z_upper - z_lower
-
 # Count unique contacts
 def count_contacts(prot_atoms, target_atoms, cutoff_A: float) -> int:
     """
@@ -198,8 +166,6 @@ def count_contacts(prot_atoms, target_atoms, cutoff_A: float) -> int:
 
     unique_prot = np.unique(pairs[:, 0])
     return int(unique_prot.size)
-
-
 
 ## Lag correlation scan (post analysis utility)
 """
@@ -263,7 +229,6 @@ def compute_replica_stats(df_list, groupby_cols, value_col):
         .reset_index()
     )
     return stats, combined
-
 
 def lighten_color(color, amount):
     """Mistura a cor com branco. amount=1.0 → cor original, amount=0.0 → branco puro."""
@@ -367,7 +332,6 @@ def plot_thickness_timeseries(
     plt.tight_layout()
     plt.savefig(out_file, dpi=300)
 
-
 def plot_thickness_difference_timeseries(
     df_all_phos_mean,   # stats de all_phos (frame, set, mean, std)
     df_popc_dope_mean,  # stats de popc_dope (frame, set, mean, std)
@@ -426,7 +390,6 @@ def plot_thickness_difference_timeseries(
     plt.savefig(out_png, dpi=300)
     plt.close()
 
-
 def plot_leaflet_mean_z_timeseries(
     df_mean,        # DataFrame com colunas: frame, z_upper_A_mean, z_upper_A_std, z_lower_A_mean, z_lower_A_std
     rep_dfs,        # lista de DataFrames por réplica (frame, z_upper_A, z_lower_A)
@@ -451,7 +414,8 @@ def plot_leaflet_mean_z_timeseries(
     color_lower = lighten_color(system_color, 0.6)
 
     for col, color in [("z_upper_A", color_upper), ("z_lower_A", color_lower)]:
-        # Réplicas em Seaborn
+        
+        # Réplicas
         sns.lineplot(
             data=df_rep_long,
             x="time_ns",
@@ -470,7 +434,7 @@ def plot_leaflet_mean_z_timeseries(
             color="gray", alpha=0.25
         )
 
-        # Média em Seaborn
+        # Média
         sns.lineplot(
             data=df_plot_mean,
             x="time_ns",
@@ -492,7 +456,6 @@ def plot_leaflet_mean_z_timeseries(
     plt.tight_layout()
     plt.savefig(out_file, dpi=300)
 
-
 def plot_leaflet_thickness_timeseries(
     df_mean,        # DataFrame com colunas: frame, thickness_A_mean, thickness_A_std
     rep_dfs,
@@ -513,7 +476,7 @@ def plot_leaflet_thickness_timeseries(
 
     plt.figure(figsize=figsize)
 
-    # Réplicas em Seaborn
+    # Réplicas
     sns.lineplot(
         data=df_rep_long,
         x="time_ns",
@@ -532,7 +495,7 @@ def plot_leaflet_thickness_timeseries(
         color="gray", alpha=0.25
     )
 
-    # Média em Seaborn
+    # Média
     sns.lineplot(
         data=df_plot_mean,
         x="time_ns",
@@ -546,7 +509,6 @@ def plot_leaflet_thickness_timeseries(
 
     plt.tight_layout()
     plt.savefig(out_file, dpi=300)
-
 
 def plot_contacts_vs_thickness(
     df,
@@ -578,33 +540,6 @@ def plot_contacts_vs_thickness(
     plt.savefig(out_file, dpi=300)
     plt.close()
 
-
-# def plot_top_contact_correlations(
-#     df,
-#     df_corr,
-#     contact_cutoff_A,
-#     n_top=3
-# ):
-#     rank = (
-#         df_corr[df_corr["y"] == "thickness_A"]
-#         .assign(abspear=lambda x: x["pearson"].abs())
-#         .sort_values("abspear", ascending=False)
-#     )
-
-#     top_classes = [
-#         r for r in rank["x"].tolist()
-#         if r != "contacts_allP"
-#     ][:n_top]
-
-#     for col in top_classes:
-#         plot_contacts_vs_thickness(
-#             df=df,
-#             x_col=col,
-#             contact_cutoff_A=contact_cutoff_A,
-#             out_file=f"MT_{col}_vs_thickness.png"
-#         )
-
-
 def plot_lag_correlation(
     df,
     frame_dt_ns,
@@ -624,7 +559,7 @@ def plot_lag_correlation(
 
     plt.figure(figsize=figsize)
 
-    # Correlação em Seaborn
+    # Correlação
     sns.lineplot(
         data=df_lag,
         x="lag_ns",
@@ -792,7 +727,6 @@ df_stats = (
 df_stats.columns = ["frame"] + [f"{col}_{stat}" for col, stat in df_stats.columns[1:]]
 
 
-
 #%%
 # Salva os CSVs de médias entre réplicas (usados nos gráficos)
 df_global_stats.to_csv(    df_global_mean_csv,    index=False)
@@ -883,36 +817,5 @@ plot_lag_correlation(
 )
 
 
-
-# # Contacts vs thickness scatter + regression (total phospholipids)
-# plt.figure(figsize=(7, 6))
-# sns.regplot(data=df, x="contacts_allP", y="thickness_A", scatter_kws={"s": 10}, line_kws={"lw": 2})
-# plt.xlabel(f"Protein contacts to phospholipid P (≤ {CONTACT_CUTOFF_A} Å)")
-# plt.ylabel("Thickness (Å)")
-# plt.title("Thickness vs protein–lipid contacts (all phospholipids)")
-# plt.tight_layout()
-# plt.savefig("MT_contacts_vs_thickness_allP.png", dpi=300)
-# plt.show()
-
-# # Per-class contacts vs thickness (small multiples in one figure is messy; do top 2–3)
-# # Pick the top 3 by absolute Pearson with thickness
-# rank = (
-#     df_corr[df_corr["y"] == "thickness_A"]
-#     .assign(abspear=lambda x: x["pearson"].abs())
-#     .sort_values("abspear", ascending=False)
-# )
-# top_classes = [r for r in rank["x"].tolist() if r != "contacts_allP"][:3]
-
-# for col in top_classes:
-#     plt.figure(figsize=(7, 6))
-#     sns.regplot(data=df, x=col, y="thickness_A", scatter_kws={"s": 10}, line_kws={"lw": 2})
-#     plt.xlabel(f"{col} (≤ {CONTACT_CUTOFF_A} Å)")
-#     plt.ylabel("Thickness (Å)")
-#     plt.title(f"Thickness vs contacts: {col}")
-#     plt.tight_layout()
-#     plt.savefig(f"MT_{col}_vs_thickness.png", dpi=300)
-#     plt.show()
-
 print(f"\nDone with Membrane Thickness — {system_name}")
 print(f"Outputs saved at {out_dir} as \"MT_[...]\"")
-
