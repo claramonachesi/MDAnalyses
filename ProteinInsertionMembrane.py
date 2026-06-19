@@ -1,13 +1,6 @@
 #!/usr/bin/env python3
 """
 Protein insertion depth in a planar bilayer
-===========================================
-
-Computes:
-  1) Whole-protein global insertion Relative to the Midplane:
-       z(COM_protein) - z(midplane)
-  2) TM-helix insertion Relative to the Midplane:
-       z(COM_helix_i) - z(midplane)
 
 Assumptions:
   - Membrane is fairly flat
@@ -15,26 +8,15 @@ Assumptions:
   - Trajectory has already been made sensible for analysis
     (protein not catastrophically broken by PBC, ideally protein-centered/aligned)
 
-Uses:
-  - LiPyphilic AssignLeaflets as a sanity check for leaflet assignment
-  - MDAnalysis for COM calculations
-
-Outputs:
-  - CSV with per-frame insertion depths
-  - CSV with summary statistics
-  - PNG plots:
-      * protein insertion time series
-      * all helices insertion time series
-      * helix mean insertion bar plot
-
+Created with the help of ChatGPT
 """
 
 ##############
 # Define all
 ##############
-print("########################################")
-print("###Running Protein Insertion analysis###")
-print("########################################\n\n")
+print("##########################################")
+print("### Running Protein Insertion analysis ###")
+print("##########################################\n\n")
 print("Imports, definning Variables and Functions\n\n")
 
 #%%
@@ -55,43 +37,46 @@ from lipyphilic.leaflets.assign_leaflets import AssignLeaflets
 # Changable variables
 
 # Set system infos
-system_name = "APO"
-system_color = "#f06510"
-path_dcd = "/media/clara/HD_clara_4T/dinamica/apo_system/production_analyses"
+system_name = "LPC"
+system_color = "#0c559f"
+base_path = "/path/to/MD/replicas"
 
+#you can use dessolvated trajectories
 replicas = {
-    "Rep. 1": [
-        f"{path_dcd}/traj_nosolv-wi_rep1.dcd",
-    ],
-    "Rep. 2": [
-        f"{path_dcd}/traj_nosolv-wi_rep2.dcd",
-    ],
-    "Rep. 3": [
-        f"{path_dcd}/traj_nosolv-wi_rep3.dcd",
-    ],
+    "Rep. 1": [f"{base_path}/traj_lpc_nosolv_rep1.dcd"],
+
+    "Rep. 2": [f"{base_path}/traj_lpc_nosolv_rep2.dcd"],
+
+    "Rep. 3": [f"{base_path}/traj_lpc_nosolv_rep3.dcd"]
 }
 
-# Reference desolv PSF
-psf_path = f"{path_dcd}/system.psf"
+# Reference desolvated PSF
+psf_path = f"{base_path}/system_lpc.psf"
 
-# Reference PDB (estrutura representativa do cluster principal vindo do PCA de todas as réplicas) 
-pca_pdb_path = f"{path_dcd}/frame_represent_apo_35850_rep1_nosolv.pdb"
+# Reference PDB from PCA representative frame
+pca_pdb_path = f"{base_path}/frame_represent.pdb"
 
 # Output directory
-out_dir = f"{path_dcd}/out_analyses/"
+out_dir = f"{base_path}/out_analyses/"
+
+# Protein selections
+segid = "PROA"
+
+# Membrane lipids
+lipid_resnames = ("CHL1","POPC") #modify with your lipid selection
+
+# Handle simulation time correctly
+timestep_fs = 2 #modify for your time step
+dcdfreq = 5000  #modify for your save frenquecy
 
 
 #%%
 # Set fixed variables
 
 # Protein selections
-segid = "PROA"
 protein_sel = f"segid {segid} and protein"
 align_sel = f"segid {segid} and protein and backbone"
 ca_sel = f"segid {segid} and protein and name CA"
-
-# Membrane lipids
-lipid_resnames = ("CER2", "POGL", "POPC", "DOPE", "PSPG", "SLPI", "PLPS", "DSM", "CHL1", "ERG")
 
 # Analysis parameters
 frame_stride = 10
@@ -104,13 +89,9 @@ merge_gap = 6
 
 run_leaflet_check = True
 
-
-# Handling simulation time
-timestep_fs = 2
-dcdfreq = 5000
+# Handle simulation time correctly
 frame_dt_ns = timestep_fs * dcdfreq / 1e6   # 0.01 ns per frame
 frame_dt_ps = frame_dt_ns * 1000.0          # 10 ps per frame
-
 
 # Seaborn
 sns.set_context("paper")
@@ -323,7 +304,6 @@ def get_tm_ranges_from_dssp_and_membrane(
         print(f"Helix_frac cutoff: {helix_frac_cutoff} | z_cutoff: ±{z_cutoff_A} Å | stride: {stride}")
 
     return ranges, resids, helix_frac, z_mean, tm_mask
-
 
 # Compute protein and helix insertion relative to bilayer midplane (how close the helix is to the midplane)
 ## Analisa se a hélice tá bem retinha (próxima de 0(midplane)) ou torta
@@ -548,11 +528,11 @@ def plot_protein_insertion_seaborn(df, system_name, system_color, out_png):
     sns.set_context("paper")
     plt.figure(figsize=(8, 4))
     
-    # 1. Plota réplicas individuais mais claras
+    # Plota réplicas individuais mais claras
     sns.lineplot(data=df, x="time_ns", y="protein_depth_A", hue="replica", 
                  palette=[system_color]*3, alpha=0.3, legend=False)
     
-    # 2. Plota a média combinada (Seaborn faz isso automaticamente se ignorarmos o hue do subgrupo)
+    # Plota a média combinada (Seaborn faz isso automaticamente se ignorarmos o hue do subgrupo)
     sns.lineplot(data=df, x="time_ns", y="protein_depth_A", 
                  color=system_color, linewidth=2.5, label="Média")
     
@@ -770,8 +750,6 @@ def plot_per_residue_upper_lower_depth_profile_seaborn(df_profile_all, out_png):
     plt.close()
 
 
-
-
 ##############
 # Run the script
 ##############
@@ -793,13 +771,13 @@ for rep_name, traj_list in replicas.items():
     # Carrega a trajetória da réplica atual (pega o primeiro arquivo da lista)
     u = mda.Universe(psf_path, traj_list[0])
     
-    # 1. Alinhamento On-the-fly
+    # Alinhamento On-the-fly
     uA = apply_alignment_transform(u, ref_u, align_sel)
     
-    # 2. Seleção de headgroups para ESTA réplica
+    # Seleção de headgroups para ESTA réplica
     headgroup_atoms = get_membrane_headgroup_atoms(uA)
     
-    # 3. Identificação de Hélices (Feito na Rep 1 ou em cada uma. Recomenda-se usar a mesma definição)
+    # Identificação de Hélices (Feito na Rep 1 ou em cada uma. Recomenda-se usar a mesma definição)
     if rep_name == "Rep. 1":
         print("Definindo intervalos de TM a partir da Réplica 1...")
         tm_ranges, tm_resids, helix_frac, z_mean, tm_mask = get_tm_ranges_from_dssp_and_membrane(
@@ -807,7 +785,7 @@ for rep_name, traj_list in replicas.items():
             z_cutoff_A=z_cutoff_A, min_len=min_tm_len, merge_gap=merge_gap, verbose=True
         )
     
-    # 4. Cálculos frame-a-frame
+    # Cálculos frame-a-frame
     df_ins = compute_protein_and_helix_insertion_to_midplane(
         uA, protein_sel=protein_sel, tm_ranges=tm_ranges, headgroup_atoms=headgroup_atoms, stride=frame_stride
     )
@@ -848,7 +826,6 @@ df_insertion_summary.to_csv(out_insertion_summary_csv, index=False)
 df_headgroup_all.to_csv(out_headgroups_depths_csv, index=False)
 df_headgroup_summary.to_csv(out_headgroups_summary_csv, index=False)
 df_residue_profile_mean.to_csv(out_per_residue_csv, index=False)
-
 
 
 #%%
@@ -893,5 +870,3 @@ plot_per_residue_upper_lower_depth_profile_seaborn(df_residue_profile_all, out_p
 
 print(f"\nDone with Protein Insertion — {system_name}")
 print(f"Outputs saved at {out_dir} as \"PI_[...]\"")
-
-# %%
