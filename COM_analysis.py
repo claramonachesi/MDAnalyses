@@ -1,7 +1,8 @@
 """
-Análise da distância entre os centros de massa (COM)
-da cavidade e do ligante
-alinhamento da trajetória às hélices TM para retirar o noise da reotação e translação da hélices
+Center Of Mass (COM) distance analysis between protein's cavity and ligand
+Trajectory alignment based on TM helices
+
+Created with the help of ChatGPT and Biomni
 """
 ##############
 # Define all
@@ -37,20 +38,39 @@ from matplotlib.lines import Line2D
 system_name = "LPC"
 ligand_sel = "segid LPCA"
 system_color = "#0c559f"
-path_dcd = "/media/clara/HD_clara_4T/dinamica/lpc_system/production_analyses"
+base_path = "/path/to/MD/replicas"
 
 replicas = {
-    "Rep. 1": [f"{path_dcd}/traj_lpc_nosolv-wi_rep1.dcd"],
-    "Rep. 2": [f"{path_dcd}/traj_lpc_nosolv-wi_rep2.dcd"],
-    "Rep. 3": [f"{path_dcd}/traj_lpc_nosolv-wi_rep3.dcd"]
+    "Rep. 1": [f"{base_path}/traj_lpc_nosolv-wi_rep1.dcd"],
+    "Rep. 2": [f"{base_path}/traj_lpc_nosolv-wi_rep2.dcd"],
+    "Rep. 3": [f"{base_path}/traj_lpc_nosolv-wi_rep3.dcd"]
 }
 
 # Reference desolv PSF
-psf_path = f"{path_dcd}/system_lpc.psf"
+psf_path = f"{base_path}/system_lpc.psf"
 
 
 # Output directory
-out_dir = "/media/clara/HD_clara_4T/dinamica/lpc_system/production_analyses/out_analyses/"
+out_dir = f"{base_path}/out_analyses/"
+
+
+# Cavity definition
+cavity_resids = "1 2 3 4 " #modify for your cavity's residue numbers
+cavity_sel = f"segid PROA and resid {cavity_resids}"
+
+# TM helices definition
+tm_selection = "segid PROA and backbone and resid 1:3 10:15 16:20" #modify for your TM helices residue number ranges
+
+# Headgroups selection
+lipid_heads_sel = ("(resname POPC and name P) or (resname CHL1 and name O3)") #modify for your lipid selections
+
+# Intrecellular resids
+intracellular_sel = "segid PROA and resid 1:15" #modify for your intracelular segment
+
+# Handle simulation time correctly
+timestep_fs = 2 #modify for your time step
+dcdfreq = 5000  #modify for your save frenquecy
+
 
 
 #%%
@@ -60,23 +80,7 @@ out_dir = "/media/clara/HD_clara_4T/dinamica/lpc_system/production_analyses/out_
 contact_cutoff_A = 4.5
 max_heatmap_cols = 500
 
-#cavity definition
-cavity_resids = "16 17 126 130 133 134 150 153 154 157 207 210 211 214 215 218 219 249 252 253 255 256 257 259 260 262 310 311 314 315 318"
-cavity_sel = f"segid PROA and resid {cavity_resids}"
-
-# TM helices definition
-tm_selection = "segid PROA and backbone and resid 44:64 114:136 149:170 179:201 211:228 240:267 312:330"
-
-# Headgroups selection
-lipid_heads_sel = ("(resname POPC PLPS DOPE PSPG SLPI POGL DSM and name P) or (resname CER2 CHL1 ERG and name O3)")
-
-# Intrecellular resids
-intracellular_sel = "segid PROA and resid 280:297"
-#i used the helix that is laying on the membrane (same one used in heliquest)
-
 # Handle simulation time correctly
-timestep_fs = 2
-dcdfreq = 5000
 frame_dt_ns = timestep_fs * dcdfreq / 1e6   # 0.01 ns per frame
 frame_dt_ps = frame_dt_ns * 1000.0          # 10 ps per frame
 
@@ -162,7 +166,7 @@ def apply_alignment_transform(u, ref_u, align_sel):
     Apply on-the-fly alignment to the trajectory.
 
     This removes global rotation/translation during analysis
-    without writing an aligned DCD to disk.
+    without writing an aligned DCD to disk or using RAM.
     """
 
     mobile_atoms = u.select_atoms(align_sel)
@@ -229,7 +233,6 @@ def get_selections(u):
         "ligand_contacts": ligand_contacts,
         "cavity_contacts": cavity_contacts,
     }
-
 
 def align_and_get_membrane_reference(u, ref_u, sels):
     print("\nAligning trajectory to reference")
@@ -594,307 +597,6 @@ def classify_residue(res_label):
     return residue_class.get(name, "desconhecido")
 
 
-
-#%%
-# Define Plotting Functions
-
-def plot_timeseries_with_replicas(df_all, df_summary, value_col, ylabel, title, out_png):
-    sns.set_context("paper")
-    
-    fig, ax = plt.subplots(figsize=(12, 5.5))
-
-    replica_handles = []
-    replica_labels = []
-
-
-    for rep, rep_df in df_all.groupby("replica"):
-        line, = ax.plot(
-            rep_df["time_ns"],
-            rep_df[value_col],
-            color=system_color,
-            alpha=0.25,
-            linewidth=1.2,
-            label=rep
-        )
-        replica_handles.append(line)
-        replica_labels.append(rep)
-
-    mean_line, = ax.plot(
-        df_summary["time_ns"],
-        df_summary[f"{value_col}_mean"],
-        color=system_color,
-        linewidth=2.15,
-        label="Mean"
-    )
-
-    sd = df_summary[f"{value_col}_sd"].fillna(0.0)
-    sd_patch = ax.fill_between(
-        df_summary["time_ns"],
-        df_summary[f"{value_col}_mean"] - sd,
-        df_summary[f"{value_col}_mean"] + sd,
-        color="#7e7e7e",
-        alpha=0.15,
-        label="± SD"
-    )
-
-    ax.set_xlabel("Tempo (ns)")
-    ax.set_ylabel(ylabel, labelpad=10)
-    ax.set_title(title)
-
-    handles = replica_handles + [mean_line, sd_patch]
-    labels = replica_labels + ["Mean", "± SD"]
-    ax.legend(
-        handles, labels,
-        frameon=True,
-        title="Séries",
-        loc="upper left",
-        bbox_to_anchor=(1.02, 1.0),
-        borderaxespad=0.0
-    )
-    fig.subplots_adjust(left=0.22, right=0.78)
-    plt.savefig(out_png, dpi=300, bbox_inches="tight")
-    # plt.show()
-
-
-def plot_distance_distribution(df_all, out_png):
-    sns.set_context("paper")
-    
-    fig, ax = plt.subplots(figsize=(8, 5))
-
-    linestyles = ["--", "-.", ":"]
-    replicas_sorted = sorted(df_all["replica"].unique())
-
-    for ls, rep in zip(linestyles, replicas_sorted):
-        rep_df = df_all[df_all["replica"] == rep]
-        sns.kdeplot(
-            data=rep_df,
-            x="distance_A",
-            ax=ax,
-            color=system_color,
-            linestyle=ls,
-            alpha=0.85,
-            linewidth=1.8,
-            label=rep
-            )
-
-    sns.histplot(
-        data=df_all,
-        x="distance_A",
-        bins=50,
-        stat="density",
-        kde=True,
-        color=system_color,
-        alpha=0.20,
-        edgecolor=None,
-        ax=ax
-    )
-
-    # Adicionar o KDE global à legenda
-    handles, labels = ax.get_legend_handles_labels()
-    kde_handle = Line2D([0], [0], color=system_color, linestyle="-", linewidth=1.8, alpha=0.85)
-    handles = [kde_handle] + handles
-    labels = ["KDE"] + labels
-
-
-    ax.set_xlabel("Distância de COM ligante-cavidade (Å)")
-    ax.set_ylabel("Densidade")
-    ax.set_title("Distribuição das distâncias de COM ligante-cavidade")
-    ax.legend(handles=handles, labels=labels, title="Séries")
-
-    plt.tight_layout()
-    plt.savefig(out_png, dpi=300, bbox_inches="tight")
-    # plt.show()
-
-
-def plot_radial_axial_by_replica(replica_results, out_png):
-    sns.set_context("paper")
-    
-    n_rep = len(replica_results)
-    fig, axes = plt.subplots(1, n_rep, figsize=(7 * n_rep, 6), sharey=True)
-
-    if n_rep == 1:
-        axes = [axes]
-
-    for ax, rep in zip(axes, replica_results.keys()):
-        df = replica_results[rep]["df_com"]
-        membrane_ref = replica_results[rep]["membrane_ref"]
-
-        norm = Normalize(vmin=df["time_ns"].min(), vmax=df["time_ns"].max())
-
-        sns.scatterplot(
-            data=df,
-            x="radial_xy_A",
-            y="axial_z_bio_A",
-            hue=df["time_ns"],
-            palette="viridis",
-            hue_norm=norm,
-            s=20,
-            alpha=0.8,
-            linewidth=0,
-            legend=False,
-            ax=ax
-        )
-
-        sm = ScalarMappable(norm=norm, cmap="viridis")
-        sm.set_array([])
-        cbar = plt.colorbar(sm, ax=ax)
-        cbar.set_label("Tempo (ns)")
-
-        ax.axhline(0, color="black", linestyle="--", linewidth=1.2, alpha=0.9)
-
-        ax.set_xlabel("Deslocamento radial no plano XY (Å)")
-        ax.set_title(rep)
-
-        if ax is axes[0]:
-            ax.set_ylabel("Posição axial relativa ao centro da membrana (Å)")
-
-        xmax = df["radial_xy_A"].max()
-        ymin = df["axial_z_bio_A"].min()
-        ymax = df["axial_z_bio_A"].max()
-        ypad = 0.08 * (ymax - ymin if ymax > ymin else 1.0)
-
-        ax.text(
-            xmax * 0.98,
-            ymax - ypad,
-            membrane_ref["extracellular_side_label"],
-            ha="right",
-            va="top",
-            fontsize=10
-        )
-
-        ax.text(
-            xmax * 0.98,
-            ymin + ypad,
-            membrane_ref["intracellular_side_label"],
-            ha="right",
-            va="bottom",
-            fontsize=10
-        )
-
-    plt.tight_layout()
-    plt.savefig(out_png, dpi=300, bbox_inches="tight")
-    # plt.show()
-
-def plot_per_residue_mean_sd(df_summary, mean_col, sd_col, xlabel, title, out_png, ascending=True):
-    sns.set_context("paper")
-    
-    df_plot = df_summary.sort_values(mean_col, ascending=ascending).copy()
-
-    means = df_plot[mean_col].to_numpy()
-    sds = df_plot[sd_col].fillna(0.0).to_numpy()
-
-    # If this is an occupancy plot, clip error bars to [0, 1]
-    if "occupancy" in mean_col.lower():
-        lower = np.maximum(0.0, means - sds)
-        upper = np.minimum(1.0, means + sds)
-        xerr = np.vstack([means - lower, upper - means])
-    else:
-        xerr = sds
-
-    fig, ax = plt.subplots(figsize=(10, max(6, len(df_plot) * 0.22)))
-    ax.barh(
-        df_plot["residue"],
-        means,
-        xerr=xerr,
-        color=system_color,
-        error_kw={"elinewidth": 1.3, "capsize": 0}
-    )
-
-    ax.set_xlabel(xlabel)
-    ax.set_ylabel("Resíduo da cavidade")
-    ax.set_title(title)
-    ax.tick_params(axis="y", labelsize=8)
-
-    plt.tight_layout()
-    plt.savefig(out_png, dpi=300, bbox_inches="tight")
-    # plt.show()
-
-def plot_mean_vs_median_mean_sd(df_summary, out_png):
-    sns.set_context("paper")
-    
-    df_plot = df_summary.sort_values("mean_min_distance_A_mean", ascending=True)
-
-    fig, ax = plt.subplots(figsize=(11, max(6, len(df_plot) * 0.24)))
-
-    y = np.arange(len(df_plot))
-    h = 0.38
-
-    ax.barh(
-        y - h/2,
-        df_plot["mean_min_distance_A_mean"],
-        xerr=df_plot["mean_min_distance_A_sd"].fillna(0.0),
-        height=h,
-        color=system_color,
-        label="Distância média mínima"
-    )
-
-    ax.barh(
-        y + h/2,
-        df_plot["median_min_distance_A_mean"],
-        xerr=df_plot["median_min_distance_A_sd"].fillna(0.0),
-        height=h,
-        color=system_color,
-        alpha=0.6,
-        label="Distância mediana mínima"
-    )
-
-    ax.set_yticks(y)
-    ax.set_yticklabels(df_plot["residue"], fontsize=9)
-    ax.set_xlabel("Distância (Å)")
-    ax.set_ylabel("Resíduo da cavidade")
-    ax.set_title("Distância média vs meadiana mínima entre ligante-resíduo")
-    ax.legend()
-
-    plt.tight_layout()
-    plt.savefig(out_png, dpi=300, bbox_inches="tight")
-    # plt.show()
-
-
-def plot_contact_heatmap(mean_heatmap_df, out_png):
-    sns.set_context("paper")
-    
-    heatmap_df = mean_heatmap_df.copy()
-
-    if heatmap_df.shape[1] > max_heatmap_cols:
-        idx = np.linspace(0, heatmap_df.shape[1] - 1, max_heatmap_cols, dtype=int)
-        heatmap_df = heatmap_df.iloc[:, idx]
-
-    # Color map de system_color para o branco
-    custom_cmap = LinearSegmentedColormap.from_list("sys_color", ["white", system_color])
-
-    # Modifica o nome dos resíduos no eixo Y para incluir " -"
-    heatmap_df.index = [f"{res} -" for res in heatmap_df.index]
-
-    fig_w = max(12, heatmap_df.shape[1] * 0.03)
-    fig_h = max(6, len(heatmap_df.index) * 0.25)
-
-    fig, ax = plt.subplots(figsize=(fig_w, fig_h))
-    sns.heatmap(
-        heatmap_df,
-        cmap=custom_cmap,
-        vmin=0,
-        vmax=1,
-        cbar_kws={"label": "Ocupância média de contato entre as réplicas"},
-        ax=ax
-    )
-
-    # X-axis ticks every 10 ns (works correctly even after downsampling)
-    times_ns = heatmap_df.columns.to_numpy() * frame_dt_ns
-    tick_times = np.arange(10, times_ns[-1] + 10, 10)  # 10, 20, 30, ... ns
-    tick_col_idx = [np.argmin(np.abs(times_ns - t)) for t in tick_times]
-    tick_labels = [f"{times_ns[i]:.0f}" for i in tick_col_idx]
-
-    ax.set_xticks(np.array(tick_col_idx) + 0.5)
-    ax.set_xticklabels(tick_labels, rotation=45, ha="right", fontsize=8)
-    ax.set_xlabel("Tempo (ns)")
-    ax.set_ylabel("Resíduo da cavidade")
-    ax.set_title(f"Heatmap de contatos ligante-resíduos\ncutoff = {contact_cutoff_A:.1f} Å")
-
-    plt.tight_layout()
-    plt.savefig(out_png, dpi=300, bbox_inches="tight")
-    # plt.show()
-
-
 # Residue-class analysis functions
 
 def build_class_contact_timeseries(df_contacts_all):
@@ -987,6 +689,297 @@ def build_class_fraction(df_class_occ):
     return df_frac
 
 
+#%%
+# Define Plotting Functions
+
+def plot_timeseries_with_replicas(df_all, df_summary, value_col, ylabel, title, out_png):
+    sns.set_context("paper")
+    
+    fig, ax = plt.subplots(figsize=(12, 5.5))
+
+    replica_handles = []
+    replica_labels = []
+
+
+    for rep, rep_df in df_all.groupby("replica"):
+        line, = ax.plot(
+            rep_df["time_ns"],
+            rep_df[value_col],
+            color=system_color,
+            alpha=0.25,
+            linewidth=1.2,
+            label=rep
+        )
+        replica_handles.append(line)
+        replica_labels.append(rep)
+
+    mean_line, = ax.plot(
+        df_summary["time_ns"],
+        df_summary[f"{value_col}_mean"],
+        color=system_color,
+        linewidth=2.15,
+        label="Mean"
+    )
+
+    sd = df_summary[f"{value_col}_sd"].fillna(0.0)
+    sd_patch = ax.fill_between(
+        df_summary["time_ns"],
+        df_summary[f"{value_col}_mean"] - sd,
+        df_summary[f"{value_col}_mean"] + sd,
+        color="#7e7e7e",
+        alpha=0.15,
+        label="± SD"
+    )
+
+    ax.set_xlabel("Tempo (ns)")
+    ax.set_ylabel(ylabel, labelpad=10)
+    ax.set_title(title)
+
+    handles = replica_handles + [mean_line, sd_patch]
+    labels = replica_labels + ["Mean", "± SD"]
+    ax.legend(
+        handles, labels,
+        frameon=True,
+        title="Séries",
+        loc="upper left",
+        bbox_to_anchor=(1.02, 1.0),
+        borderaxespad=0.0
+    )
+    fig.subplots_adjust(left=0.22, right=0.78)
+    plt.savefig(out_png, dpi=300, bbox_inches="tight")
+
+def plot_distance_distribution(df_all, out_png):
+    sns.set_context("paper")
+    
+    fig, ax = plt.subplots(figsize=(8, 5))
+
+    linestyles = ["--", "-.", ":"]
+    replicas_sorted = sorted(df_all["replica"].unique())
+
+    for ls, rep in zip(linestyles, replicas_sorted):
+        rep_df = df_all[df_all["replica"] == rep]
+        sns.kdeplot(
+            data=rep_df,
+            x="distance_A",
+            ax=ax,
+            color=system_color,
+            linestyle=ls,
+            alpha=0.85,
+            linewidth=1.8,
+            label=rep
+            )
+
+    sns.histplot(
+        data=df_all,
+        x="distance_A",
+        bins=50,
+        stat="density",
+        kde=True,
+        color=system_color,
+        alpha=0.20,
+        edgecolor=None,
+        ax=ax
+    )
+
+    # Adicionar o KDE global à legenda
+    handles, labels = ax.get_legend_handles_labels()
+    kde_handle = Line2D([0], [0], color=system_color, linestyle="-", linewidth=1.8, alpha=0.85)
+    handles = [kde_handle] + handles
+    labels = ["KDE"] + labels
+
+
+    ax.set_xlabel("Distância de COM ligante-cavidade (Å)")
+    ax.set_ylabel("Densidade")
+    ax.set_title("Distribuição das distâncias de COM ligante-cavidade")
+    ax.legend(handles=handles, labels=labels, title="Séries")
+
+    plt.tight_layout()
+    plt.savefig(out_png, dpi=300, bbox_inches="tight")
+
+def plot_radial_axial_by_replica(replica_results, out_png):
+    sns.set_context("paper")
+    
+    n_rep = len(replica_results)
+    fig, axes = plt.subplots(1, n_rep, figsize=(7 * n_rep, 6), sharey=True)
+
+    if n_rep == 1:
+        axes = [axes]
+
+    for ax, rep in zip(axes, replica_results.keys()):
+        df = replica_results[rep]["df_com"]
+        membrane_ref = replica_results[rep]["membrane_ref"]
+
+        norm = Normalize(vmin=df["time_ns"].min(), vmax=df["time_ns"].max())
+
+        sns.scatterplot(
+            data=df,
+            x="radial_xy_A",
+            y="axial_z_bio_A",
+            hue=df["time_ns"],
+            palette="viridis",
+            hue_norm=norm,
+            s=20,
+            alpha=0.8,
+            linewidth=0,
+            legend=False,
+            ax=ax
+        )
+
+        sm = ScalarMappable(norm=norm, cmap="viridis")
+        sm.set_array([])
+        cbar = plt.colorbar(sm, ax=ax)
+        cbar.set_label("Tempo (ns)")
+
+        ax.axhline(0, color="black", linestyle="--", linewidth=1.2, alpha=0.9)
+
+        ax.set_xlabel("Deslocamento radial no plano XY (Å)")
+        ax.set_title(rep)
+
+        if ax is axes[0]:
+            ax.set_ylabel("Posição axial relativa ao centro da membrana (Å)")
+
+        xmax = df["radial_xy_A"].max()
+        ymin = df["axial_z_bio_A"].min()
+        ymax = df["axial_z_bio_A"].max()
+        ypad = 0.08 * (ymax - ymin if ymax > ymin else 1.0)
+
+        ax.text(
+            xmax * 0.98,
+            ymax - ypad,
+            membrane_ref["extracellular_side_label"],
+            ha="right",
+            va="top",
+            fontsize=10
+        )
+
+        ax.text(
+            xmax * 0.98,
+            ymin + ypad,
+            membrane_ref["intracellular_side_label"],
+            ha="right",
+            va="bottom",
+            fontsize=10
+        )
+
+    plt.tight_layout()
+    plt.savefig(out_png, dpi=300, bbox_inches="tight")
+
+def plot_per_residue_mean_sd(df_summary, mean_col, sd_col, xlabel, title, out_png, ascending=True):
+    sns.set_context("paper")
+    
+    df_plot = df_summary.sort_values(mean_col, ascending=ascending).copy()
+
+    means = df_plot[mean_col].to_numpy()
+    sds = df_plot[sd_col].fillna(0.0).to_numpy()
+
+    # If this is an occupancy plot, clip error bars to [0, 1]
+    if "occupancy" in mean_col.lower():
+        lower = np.maximum(0.0, means - sds)
+        upper = np.minimum(1.0, means + sds)
+        xerr = np.vstack([means - lower, upper - means])
+    else:
+        xerr = sds
+
+    fig, ax = plt.subplots(figsize=(10, max(6, len(df_plot) * 0.22)))
+    ax.barh(
+        df_plot["residue"],
+        means,
+        xerr=xerr,
+        color=system_color,
+        error_kw={"elinewidth": 1.3, "capsize": 0}
+    )
+
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel("Resíduo da cavidade")
+    ax.set_title(title)
+    ax.tick_params(axis="y", labelsize=8)
+
+    plt.tight_layout()
+    plt.savefig(out_png, dpi=300, bbox_inches="tight")
+
+def plot_mean_vs_median_mean_sd(df_summary, out_png):
+    sns.set_context("paper")
+    
+    df_plot = df_summary.sort_values("mean_min_distance_A_mean", ascending=True)
+
+    fig, ax = plt.subplots(figsize=(11, max(6, len(df_plot) * 0.24)))
+
+    y = np.arange(len(df_plot))
+    h = 0.38
+
+    ax.barh(
+        y - h/2,
+        df_plot["mean_min_distance_A_mean"],
+        xerr=df_plot["mean_min_distance_A_sd"].fillna(0.0),
+        height=h,
+        color=system_color,
+        label="Distância média mínima"
+    )
+
+    ax.barh(
+        y + h/2,
+        df_plot["median_min_distance_A_mean"],
+        xerr=df_plot["median_min_distance_A_sd"].fillna(0.0),
+        height=h,
+        color=system_color,
+        alpha=0.6,
+        label="Distância mediana mínima"
+    )
+
+    ax.set_yticks(y)
+    ax.set_yticklabels(df_plot["residue"], fontsize=9)
+    ax.set_xlabel("Distância (Å)")
+    ax.set_ylabel("Resíduo da cavidade")
+    ax.set_title("Distância média vs meadiana mínima entre ligante-resíduo")
+    ax.legend()
+
+    plt.tight_layout()
+    plt.savefig(out_png, dpi=300, bbox_inches="tight")
+
+def plot_contact_heatmap(mean_heatmap_df, out_png):
+    sns.set_context("paper")
+    
+    heatmap_df = mean_heatmap_df.copy()
+
+    if heatmap_df.shape[1] > max_heatmap_cols:
+        idx = np.linspace(0, heatmap_df.shape[1] - 1, max_heatmap_cols, dtype=int)
+        heatmap_df = heatmap_df.iloc[:, idx]
+
+    # Color map de system_color para o branco
+    custom_cmap = LinearSegmentedColormap.from_list("sys_color", ["white", system_color])
+
+    # Modifica o nome dos resíduos no eixo Y para incluir " -"
+    heatmap_df.index = [f"{res} -" for res in heatmap_df.index]
+
+    fig_w = max(12, heatmap_df.shape[1] * 0.03)
+    fig_h = max(6, len(heatmap_df.index) * 0.25)
+
+    fig, ax = plt.subplots(figsize=(fig_w, fig_h))
+    sns.heatmap(
+        heatmap_df,
+        cmap=custom_cmap,
+        vmin=0,
+        vmax=1,
+        cbar_kws={"label": "Ocupância média de contato entre as réplicas"},
+        ax=ax
+    )
+
+    # X-axis ticks every 10 ns (works correctly even after downsampling)
+    times_ns = heatmap_df.columns.to_numpy() * frame_dt_ns
+    tick_times = np.arange(10, times_ns[-1] + 10, 10)  # 10, 20, 30, ... ns
+    tick_col_idx = [np.argmin(np.abs(times_ns - t)) for t in tick_times]
+    tick_labels = [f"{times_ns[i]:.0f}" for i in tick_col_idx]
+
+    ax.set_xticks(np.array(tick_col_idx) + 0.5)
+    ax.set_xticklabels(tick_labels, rotation=45, ha="right", fontsize=8)
+    ax.set_xlabel("Tempo (ns)")
+    ax.set_ylabel("Resíduo da cavidade")
+    ax.set_title(f"Heatmap de contatos ligante-resíduos\ncutoff = {contact_cutoff_A:.1f} Å")
+
+    plt.tight_layout()
+    plt.savefig(out_png, dpi=300, bbox_inches="tight")
+
+
 # Residue-class plotting functions
 
 def plot_class_contact_timeseries(df_class_time, out_png):
@@ -1027,8 +1020,6 @@ def plot_class_contact_timeseries(df_class_time, out_png):
     )
     fig.subplots_adjust(right=0.78)
     plt.savefig(out_png, dpi=300, bbox_inches="tight")
-    # plt.show()
-
 
 def plot_class_heatmap(mean_heatmap_df, out_png):
     """
@@ -1052,10 +1043,6 @@ def plot_class_heatmap(mean_heatmap_df, out_png):
         {label: classify_residue(label) for label in heatmap_df.index},
         name="residue_class"
     )
-    # class_order_map = {c: i for i, c in enumerate(class_order)}
-    # row_order = row_classes.map(class_order_map).fillna(len(class_order)).sort_values().index
-    # heatmap_df = heatmap_df.loc[row_order]
-    # row_classes = row_classes.loc[row_order]
 
     # Row colors for the sidebar
     row_colors = row_classes.map(class_colors).fillna(class_colors["desconhecido"])
@@ -1088,11 +1075,6 @@ def plot_class_heatmap(mean_heatmap_df, out_png):
     tick_labels = [f"{times_ns[i]:.0f}" for i in tick_col_idx]
     g.ax_heatmap.set_xticks(np.array(tick_col_idx) + 0.5)
     g.ax_heatmap.set_xticklabels(tick_labels, rotation=45, ha="right", fontsize=8)
-    
-    # # Smaller residue name font
-    # g.ax_heatmap.set_yticklabels(
-    #     g.ax_heatmap.get_yticklabels(), fontsize=7
-    # )
  
     g.ax_heatmap.set_xlabel("Tempo (ns)")
     g.ax_heatmap.set_ylabel("Resíduos da cavidade")
@@ -1117,8 +1099,6 @@ def plot_class_heatmap(mean_heatmap_df, out_png):
     )
 
     plt.savefig(out_png, dpi=300, bbox_inches="tight")
-    # plt.show()
-
 
 def plot_class_occupancy_stacked(df_class_occ, out_png):
     """
@@ -1171,8 +1151,6 @@ def plot_class_occupancy_stacked(df_class_occ, out_png):
 
     plt.tight_layout()
     plt.savefig(out_png, dpi=300, bbox_inches="tight")
-    # plt.show()
-
 
 def plot_class_donut(df_class_frac, out_png):
     """
@@ -1209,9 +1187,6 @@ def plot_class_donut(df_class_frac, out_png):
 
     plt.tight_layout()
     plt.savefig(out_png, dpi=300, bbox_inches="tight")
-    # plt.show()
-
-
 
 
 
