@@ -47,16 +47,24 @@ psf_path = f"{base_path}/system_lpc.psf"
 out_dir = f"{base_path}/out_analyses/"
 
 # All lipid residues 
-all_lipids = ["CHL1", "POPC", ]
+all_lipids = ["CHL1", "SLPI", "DSM", "ERG", "POPC", "PLPS", "DOPE", "PSPG", "CER2", "POGL"] #modify with your lipids selection
 
 # Select lipid's headgroup atom name
 lipid_headgroups = {
-    "POPC": "P",
-    "CHL1": "O3",
+    "POPC": "P",    # phosphocholine phosphorus
+    "PLPS": "P",    # phosphoserine phosphorus
+    "DOPE": "P",    # phosphoethanolamine phosphorus
+    "PSPG": "P",    # phosphoglycerol phosphorus
+    "SLPI": "P",    # phosphoinositol phosphorus
+    "DSM":  "P",    # dihydrosphingomyelin phosphorus
+    "CER2": "O3",   # ceramide C1 hydroxyl oxygen
+    "CHL1": "O3",   # cholesterol hydroxyl oxygen
+    "ERG":  "O3",   # ergosterol hydroxyl oxygen
+    "POGL": "O11",  # diacylglycerol glycerol oxygen
 }
 
 # Phospholipids selection
-phospholipid_resnames = ["POPC"]
+phospholipid_resnames = ["POPC", "PLPS", "DOPE", "PSPG", "SLPI", "DSM"]
 
 # Handle simulation time correctly
 timestep_fs = 2 #modify for your time step
