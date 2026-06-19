@@ -41,18 +41,16 @@ system_color = "#0c559f"
 base_path = "/path/to/MD/replicas"
 
 replicas = {
-    "Rep. 1": [f"{base_path}/traj_lpc_nosolv-wi_rep1.dcd"],
-    "Rep. 2": [f"{base_path}/traj_lpc_nosolv-wi_rep2.dcd"],
-    "Rep. 3": [f"{base_path}/traj_lpc_nosolv-wi_rep3.dcd"]
+    "Rep. 1": [f"{base_path}/traj_lpc_nosolv_rep1.dcd"],
+    "Rep. 2": [f"{base_path}/traj_lpc_nosolv_rep2.dcd"],
+    "Rep. 3": [f"{base_path}/traj_lpc_nosolv_rep3.dcd"]
 }
 
 # Reference desolv PSF
 psf_path = f"{base_path}/system_lpc.psf"
 
-
 # Output directory
 out_dir = f"{base_path}/out_analyses/"
-
 
 # Cavity definition
 cavity_resids = "1 2 3 4 " #modify for your cavity's residue numbers
@@ -70,7 +68,6 @@ intracellular_sel = "segid PROA and resid 1:15" #modify for your intracelular se
 # Handle simulation time correctly
 timestep_fs = 2 #modify for your time step
 dcdfreq = 5000  #modify for your save frenquecy
-
 
 
 #%%
