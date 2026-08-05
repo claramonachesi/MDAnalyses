@@ -1,6 +1,7 @@
 """
 Calcular as distâncias entre os resíduos de coordenação e o zinco ao longo da trajetória
 Resíduos de coordenação: His 134, His 311, His 315 e Asp 153
+Created with the help of Biomni
 """
 
 
