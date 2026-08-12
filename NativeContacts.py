@@ -1,15 +1,21 @@
 """
-Native contacts analysis
+Análise de contatos nativos com o MDAnalysis - https://docs.mdanalysis.org/2.8.0/documentation_pages/analysis/contacts.html
 
-Created with the help of ChatGPT and Biomni
+conda activate mdanalyses
+
+cut-off = 8 A -> Global fold stability; saber se a proteina ta estavel ao longo da simulaçao
+cut-off = 4.5 A -> Packing/interface sensitivity (ligand effects); saber o quanto o empacotamento e estabilidade das alfa helices ta sendo afetada
+
+Utilizando sistemas dessolvatados. Como referência (substituir o PSF), utilizar o PDB dessolvatado (nosolv_ref.pdb)
+
 """
 
 ##############
 # Define all
 ##############
-print("########################################")
-print("### Running Native Contacts analysis ###")
-print("########################################\n\n")
+print("######################################")
+print("###Running Native Contacts analysis###")
+print("######################################\n\n")
 print("Imports, definning Variables and Functions\n\n")
 
 #%%
@@ -31,46 +37,28 @@ from matplotlib.colors import LinearSegmentedColormap
 
 #%%
 # Changable variables
+
+
 # Set system infos
-system_name = "LPC"
-system_color = "#0c559f"
-base_path = "/path/to/MD/replicas"
+system_name = "WEB"
+system_color = "#844793"
+path_dcd = "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/web_system/production_analyses"
 
-#you can use dessolvated trajectories
 replicas = {
-    "Rep. 1": [f"{base_path}/traj_lpc_nosolv_rep1.dcd"],
-
-    "Rep. 2": [f"{base_path}/traj_lpc_nosolv_rep2.dcd"],
-
-    "Rep. 3": [f"{base_path}/traj_lpc_nosolv_rep3.dcd"]
+    "Rep. 1": [f"{path_dcd}/traj_web_nosolv-wi_rep1.dcd",],
+    "Rep. 2": [f"{path_dcd}/traj_web_nosolv-wi_rep2.dcd",],
+    "Rep. 3": [f"{path_dcd}/traj_web_nosolv-wi_rep3.dcd",],
 }
 
-# Reference desolvated PSF
-psf_path = f"{base_path}/system_paf.psf"
+# Reference desolv PSF
+psf_path = f"{path_dcd}/system_web.psf"
 
-# Reference PDB from PCA representative frame
-pca_pdb_path = f"{base_path}/frame_represent.pdb"
+# Reference PDB (estrutura representativa do cluster principal vindo do PCA de todas as réplicas) 
+pca_pdb_path = f"{path_dcd}/frame_represent_web_30095_rep1_nosolv.pdb"
 
 # Output directory
-out_dir = f"{base_path}/out_analyses/"
+out_dir = f"{path_dcd}/out_analyses/"
 
-# Protein selections
-segid = "PROA"
-
-# TM helix residue ranges
-tm_helices = {
-    "TM1": (44, 64), 
-    "TM2": (114, 136),
-    "TM3": (149, 170),
-    "TM4": (179, 201),
-    "TM5": (211, 228),
-    "TM6": (240, 261),
-    "TM7": (312, 330),
-}
-
-# Handle simulation time correctly
-timestep_fs = 2 #modify for your time step
-dcdfreq = 5000  #modify for your save frenquecy
 
 #%%
 # Set variables
@@ -80,9 +68,21 @@ ref_u = mda.Universe(psf_path, pca_pdb_path)
 ref_u.trajectory[0]  # ensure it’s positioned
 
 # Set protein selections
+segid = "PROA"
 align_sel = f"segid {segid} and protein and backbone"
 ca_sel = f"segid {segid} and protein and name CA"
 prot_sel = f"segid {segid} and protein"
+
+# TM helix residue ranges (from DeepTMHMM + DSSP + PyMOL inspection)
+tm_helices = {
+    "TM1": (44, 64), 
+    "TM2": (114, 136),
+    "TM3": (149, 170),
+    "TM4": (179, 201),
+    "TM5": (211, 228),
+    "TM6": (240, 261),
+    "TM7": (312, 330),
+}
 
 # Derive tm_ranges list from user-supplied dict (used for per-residue stability shading)
 tm_ranges = list(tm_helices.values())
@@ -95,10 +95,19 @@ ca_cutoff_A = 8.0          # global fold stability (uses carbon alpha)
 heavy_cutoff_A = 4.5       # packing sensitivity (uses residue-residue heavy atoms)
 min_seq_sep = 4
 frame_stride = 1  # set 10 or higher for speed
+max_frames = 40000
 
-# Handle simulation time correctly
+# Handling simulation time
+timestep_fs = 2
+dcdfreq = 5000
 frame_dt_ns = timestep_fs * dcdfreq / 1e6   # 0.01 ns per frame
 frame_dt_ps = frame_dt_ns * 1000.0          # 10 ps per frame
+
+# PCA Export Variables
+window_size_ns = 50.0  # Tamanho de cada bloco temporal para o PCA (em ns)
+q_threshold = 0.70     # Limiar para a métrica fraction_Q_above_threshold
+pca_out_dir = os.path.join(out_dir, "pca_tables")
+os.makedirs(pca_out_dir, exist_ok=True)
 
 # Seaborn
 sns.set_context("paper")
@@ -204,7 +213,7 @@ def compute_Q_times_and_occupancy(u, ca_sel, pairs, frame_dt_ns, cutoff_A=8.0, s
     occ_counts = np.zeros(pairs.shape[0], dtype=np.int64)   # counts per contact ; one value per contact pair
     # n = 0
 
-    for ts in u.trajectory[::stride]:
+    for ts in u.trajectory[:max_frames:stride]:
         # ts: implicit in MDAnalysis
         # "for ts in u.trajectory[::stride]:" -> MDAnalysis advances the trajectory to that frame and updates all atom positions in u
         
@@ -256,6 +265,7 @@ def compute_per_residue_stability(pairs, occ, resids):
     per_res_stability[mask] = sums[mask] / counts[mask]
     return per_res_stability
 
+
 # Top dynamic contact analysis
 ## Dynamic score is given by the standard deviaton occupancy across replicas
 def extract_top_dynamic_contacts(
@@ -295,6 +305,8 @@ def extract_top_dynamic_contacts(
 
     # top_n is the 25 most dynamic contacts
     return df.head(top_n)
+
+
 
 
 #-------------
@@ -386,6 +398,7 @@ def build_native_packing_contacts(ref_u, prot_sel, cutoff_A=4.5, min_seq_sep=4):
     print(f"Native heavy residue-residue contacts: {pairs.shape[0]}")
     return pairs, resids, native_keys
 
+
 def compute_Q_pack_and_occupancy(u, prot_sel, resids, native_keys, frame_dt_ns, cutoff_A=4.5, stride=1):
     """
     Compute Q(t) and occupancy for native RESIDUE–RESIDUE heavy-atom contacts.
@@ -414,7 +427,7 @@ def compute_Q_pack_and_occupancy(u, prot_sel, resids, native_keys, frame_dt_ns, 
     occ_counts = np.zeros(native_keys.shape[0], dtype=np.int64)
     n_frames = 0
 
-    for ts in u.trajectory[::stride]:
+    for ts in u.trajectory[:max_frames:stride]:
         box = ts.dimensions
 
         atom_pairs = capped_distance(
@@ -453,6 +466,7 @@ def compute_Q_pack_and_occupancy(u, prot_sel, resids, native_keys, frame_dt_ns, 
     occ = occ_counts / max(n_frames, 1)
 
     return times_ns, Q, occ
+
 
 # Get TM segments
 def get_tm_ranges_from_dssp_and_membrane(
@@ -531,7 +545,7 @@ def get_tm_ranges_from_dssp_and_membrane(
     # --- Mean z relative to membrane midplane ---
     z_rel_list = []
 
-    for ts in u.trajectory[::stride]:
+    for ts in u.trajectory[:max_frames:stride]:
         if lipid_P.n_atoms > 0:
             z0 = lipid_P.positions[:, 2].mean()
         else:
@@ -587,6 +601,18 @@ def get_tm_ranges_from_dssp_and_membrane(
 
     return ranges, resids, helix_frac, z_mean, tm_mask
 
+
+#Align Trajectory
+# def align_trajectory_to_reference(u, ref_u, align_sel, out_dcd="NC_aligned_fornativecontacts.dcd"):
+#     AlignTraj(
+#         u, ref_u,
+#         select=align_sel,
+#         filename=out_dcd,
+#         in_memory=False
+#     ).run()
+#     print(f"Wrote aligned trajectory: {out_dcd}")
+#     return out_dcd
+
 def apply_alignment_transform(u, ref_u, align_sel):
     """
     Apply on-the-fly alignment to the trajectory.
@@ -618,6 +644,7 @@ def apply_alignment_transform(u, ref_u, align_sel):
 
     return u
 
+
 # Binning function (pra gerar o plot Time-resolved native contacts)
 def compute_time_binned_contact_occupancy(u, ca_sel, pairs, frame_dt_ns, cutoff_A=8.0, stride=10, bin_ns=10.0):
     ca = u.select_atoms(ca_sel)
@@ -625,7 +652,7 @@ def compute_time_binned_contact_occupancy(u, ca_sel, pairs, frame_dt_ns, cutoff_
     times_ns = []
     formed_list = []
 
-    for ts in u.trajectory[::stride]:
+    for ts in u.trajectory[:max_frames:stride]:
         # MDAnalysis time is often ps -> ns
         t_ns = ts.frame * frame_dt_ns
         rij = distances.calc_bonds(
@@ -660,19 +687,13 @@ def compute_time_binned_contact_occupancy(u, ca_sel, pairs, frame_dt_ns, cutoff_
     bin_centers_ns = t0 + (np.arange(nbins) + 0.5) * bin_ns
     return bin_centers_ns, occ_bins
 
+#%%
+
 # TM Helix Inter-Distance and Crossing Angle Analysis
 
 def get_ic_half_ca_atoms(u, tm_helices, segid):
     """
     For each TM helix, select the Cα atoms of its intracellular half.
-
-    "Intracellular half" is defined as the bottom 50% of residues by index order
-    (i.e., the second half of the sorted residue list for each helix).
-
-    ASSUMPTION: helices run N→C from extracellular to intracellular face, which is
-    the standard topology for most GPCRs (N-terminus extracellular). If your protein
-    has the opposite orientation (N-terminus intracellular), change the slice from
-    [n_half:] to [:n_half] below.
 
     Parameters
     ----------
@@ -688,33 +709,43 @@ def get_ic_half_ca_atoms(u, tm_helices, segid):
     ic_atoms : dict
         {label: AtomGroup} — Cα atoms of the IC half of each helix.
     """
+    # "intracellular" ranges
+    ic_ranges = {
+        "TM1": (44, 54),
+        "TM2": (125, 136),
+        "TM3": (149, 160),
+        "TM4": (190, 201),
+        "TM5": (211, 220),
+        "TM6": (250, 261),
+        "TM7": (312, 321),
+    }
+
     ic_atoms = {}
-    for label, (res_start, res_end) in tm_helices.items():
-        # Select all Cα atoms in this helix range
-        sel = u.select_atoms(
+
+    for label in tm_helices:
+        if label not in ic_ranges:
+            raise ValueError(f"No IC residue range defined for {label}.")
+
+        res_start, res_end = ic_ranges[label]
+
+        ic_sel = u.select_atoms(
             f"segid {segid} and protein and name CA "
             f"and resid {res_start}:{res_end}"
         )
-        if sel.n_atoms == 0:
+
+        if ic_sel.n_atoms == 0:
             raise ValueError(
                 f"No Cα atoms found for helix {label} "
-                f"(resid {res_start}–{res_end}, segid {segid}). "
-                "Check your tm_helices ranges and segid."
+                f"(resid {res_start}–{res_end}, segid {segid})."
             )
-        # Sort by resid to ensure consistent ordering
-        sorted_resids = np.sort(sel.resids)
-        n_total = len(sorted_resids)
-        n_half  = n_total // 2
 
-        # Take the second half (higher resids = intracellular face for N-term-out topology)
-        ic_resids = sorted_resids[n_half:]
-        resid_str = " ".join(str(r) for r in ic_resids)
-        ic_sel = u.select_atoms(
-            f"segid {segid} and protein and name CA and resid {resid_str}"
-        )
         ic_atoms[label] = ic_sel
 
+    print(ic_atoms)
+
     return ic_atoms
+
+#%%
 
 def fit_helix_axis(positions):
     """
@@ -744,6 +775,7 @@ def fit_helix_axis(positions):
     axis = Vt[0]  # shape (3,) — unit vector by construction of SVD
 
     return axis, centroid
+
 
 def compute_interhelix_distances_and_angles(
     u,
@@ -810,7 +842,7 @@ def compute_interhelix_distances_and_angles(
     angle_frames = {pair: [] for pair in pairs}
     times_ns = []
 
-    for ts in u.trajectory[::stride]:
+    for ts in u.trajectory[:max_frames:stride]:
         times_ns.append(ts.frame * frame_dt_ns)
 
         # Compute centroid and axis for each helix at this frame
@@ -867,6 +899,8 @@ def compute_interhelix_distances_and_angles(
 
     return times_ns, dist_matrix, angle_matrix
 
+
+
 # Define function to analyse all
 
 def analyze_replica(rep_name, traj_files, psf_path, ref_u):
@@ -876,6 +910,21 @@ def analyze_replica(rep_name, traj_files, psf_path, ref_u):
 
     # Align Trajectory (does not create a dcd file)
     uA = apply_alignment_transform(u, ref_u, align_sel)
+
+    ## DSSP auto-detection disabled — using user-supplied tm_helices dict instead.
+    # # TM ranges
+    # tm_ranges, tm_resids, helix_frac, z_mean, tm_mask = get_tm_ranges_from_dssp_and_membrane(
+    #     uA,
+    #     segid=segid,
+    #     lipid_resnames=("CHL1","SLPI","DSM","ERG","POPC","PLPS","DOPE","PSPG","CER2","POGL"),
+    #     stride=10,
+    #     helix_frac_cutoff=0.5,
+    #     z_cutoff_A=15.0,
+    #     min_len=14,
+    #     merge_gap=6,
+    #     verbose=True
+    # )
+
 
     # Native contacts from same reference
     pairs_ca, resids = build_native_pairs_from_reference(
@@ -941,6 +990,7 @@ def analyze_replica(rep_name, traj_files, psf_path, ref_u):
         "helix_angle": helix_angle,
     }
     
+
 # Define function to compare two systems
 def compare_contact_occupancy_between_systems(
     pairs,
@@ -985,6 +1035,7 @@ def compare_contact_occupancy_between_systems(
 
     return df.head(top_n), df
 
+
 # Replicas aggregation functions
 def stack_replica_array(replica_results, key):
     lengths = [len(r[key]) for r in replica_results.values()]
@@ -1001,14 +1052,56 @@ def mean_sd_across_replicas(replica_results, key):
     arr = stack_replica_array(replica_results, key)
     return arr.mean(axis=0), arr.std(axis=0)
 
+
 def lighten_color(color, amount):
     """Mistura a cor com branco. amount=1.0 → cor original, amount=0.0 → branco puro."""
     c = np.array(mcolors.to_rgb(color))
     return mcolors.to_hex(c * amount + (1 - amount))  # retorna string hex
 
 
+# Funções auxiliares para preparação de tabelas pca (wide format / tidy data)
+
+def get_time_window_indices(times_ns, window_size_ns):
+    """
+    Divide o eixo temporal em janelas regulares de tamanho fixo.
+    Retorna: (tempo_inicio, tempo_fim_nominal, array_de_indices)
+    """
+    if len(times_ns) == 0:
+        return []
+    t_start = times_ns[0]
+    t_max = times_ns[-1]
+    
+    windows = []
+    current_start = t_start
+    
+    while current_start < t_max:
+        current_end = current_start + window_size_ns
+        indices = np.where((times_ns >= current_start) & (times_ns < current_end))[0]
+        
+        if len(indices) > 0:
+            # AJUSTE: Salvando current_end como o fim nominal exato da janela (ex: 50.0, 100.0...)
+            windows.append((current_start, current_end, indices))
+            
+        current_start = current_end
+    return windows
+
+def compute_stats_dictionary(data_array, threshold=0.70):
+    """Calcula estatísticas descritivas puras (sempre numéricas)."""
+    if len(data_array) == 0:
+        return {m: np.nan for m in ["mean", "sd", "median", "min", "max", "fraction_above"]}
+    return {
+        "mean": float(np.mean(data_array)),
+        "sd": float(np.std(data_array)),
+        "median": float(np.median(data_array)),
+        "min": float(np.min(data_array)),
+        "max": float(np.max(data_array)),
+        "fraction_above": float(np.mean(data_array >= threshold))
+    }
+
+
 #%%
 # Define Plotting Functions
+
 
 # Native contact map (reference) — binary heatmap of your native contact set.
 def plot_native_contact_map_seaborn(pairs, n_res, resids, title="Native contact map (reference)", out_png="NC_native_contact_map.png", out_pdf="native_contact_map.pdf"):
@@ -1026,8 +1119,10 @@ def plot_native_contact_map_seaborn(pairs, n_res, resids, title="Native contact 
     ticks = np.arange(0, n_res, step)
     ticklabels = [str(resids[i]) for i in ticks]
 
+    custom_cmap = LinearSegmentedColormap.from_list("sys_color", ["white", system_color])
     ax = sns.heatmap(
         mat,
+        cmap=custom_cmap,
         square=True,
         cbar=False,
         xticklabels=False,
@@ -1045,12 +1140,15 @@ def plot_native_contact_map_seaborn(pairs, n_res, resids, title="Native contact 
 
     plt.tight_layout()
     plt.savefig(out_png, dpi=300)
+    #plt.savefig(out_pdf)
     plt.close()
+
 
 #Contact occupancy map — heatmap of contact frequency over the trajectory.
 def plot_contact_occupancy_map_seaborn(pairs, occ, n_res, resids,
                                       title="Native contact occupancy map",
-                                      out_png="NC_contact_occupancy_map.png"):
+                                      out_png="NC_contact_occupancy_map.png",
+                                      out_pdf="contact_occupancy_map.pdf"):
     mat = np.full((n_res, n_res), np.nan, dtype=np.float64)
     i = pairs[:, 0]
     j = pairs[:, 1]
@@ -1066,11 +1164,12 @@ def plot_contact_occupancy_map_seaborn(pairs, occ, n_res, resids,
     ticks = np.arange(0, n_res, step)
     ticklabels = [str(resids[i]) for i in ticks]
 
+    custom_cmap = LinearSegmentedColormap.from_list("sys_color", ["white", system_color])
     ax = sns.heatmap(
         mat,
         square=True,
         vmin=0, vmax=1,
-        cmap="viridis",
+        cmap=custom_cmap,
         xticklabels=False,
         yticklabels=False,
         cbar_kws={"label": "Ocupância"}
@@ -1087,12 +1186,14 @@ def plot_contact_occupancy_map_seaborn(pairs, occ, n_res, resids,
 
     plt.tight_layout()
     plt.savefig(out_png, dpi=300)
+    #plt.savefig(out_pdf)
     plt.close()
 
-# Time-resolved native contacts with PLOTLY (bins × contact index heatmap)
+
+## PLOTLY
+# Time-resolved native contacts (bins × contact index heatmap)
 def plot_time_resolved_contacts_plotly(bin_centers_ns, occ_bins,
                                       out_html="time_resolved_contacts_heatmap.html"):
-    
     # Sort contacts by overall occupancy to make structure visible
     overall = np.nanmean(occ_bins, axis=0)
     order = np.argsort(-overall)
@@ -1123,11 +1224,13 @@ def plot_time_resolved_contacts_plotly(bin_centers_ns, occ_bins,
     fig.write_html(out_html)
     return fig  # optional: display in notebooks
 
-# Time-resolved native contacts SEABORN (bins × contact index heatmap)
+## SEABORN
+# Time-resolved native contacts (bins × contact index heatmap)
 def plot_time_resolved_contacts_seaborn(
     bin_centers_ns,
     occ_bins,
     out_png="NC_time_resolved_contacts_heatmap.png",
+    out_pdf="time_resolved_contacts_heatmap.pdf",
     max_contacts_to_plot=2000,
     sort_contacts=True,
 ):
@@ -1190,7 +1293,9 @@ def plot_time_resolved_contacts_seaborn(
 
     plt.tight_layout()
     plt.savefig(out_png, dpi=300)
+    #plt.savefig(out_pdf)
     plt.close()
+
 
 # Plot Q for all replicas together
 def plot_Q_replicas(replica_results, q_key, time_key, title, out_png, color):
@@ -1348,6 +1453,8 @@ def plot_top_changed_contacts_between_systems(
     plt.savefig(out_png, dpi=300)
     plt.close()
 
+
+
 # TM Helix Plotting Functions
 
 def plot_helix_dist_heatmap(
@@ -1421,6 +1528,7 @@ def plot_helix_dist_heatmap(
     plt.tight_layout()
     plt.savefig(out_png, dpi=300)
     plt.close()
+
 
 def plot_helix_dist_timeseries(
     replica_results,
@@ -1508,6 +1616,7 @@ def plot_helix_dist_timeseries(
     plt.savefig(out_png, dpi=300, bbox_inches="tight")
     plt.close()
 
+
 def plot_helix_top_dynamic(
     helix_pairs,
     helix_dist_traj_sd,
@@ -1562,6 +1671,7 @@ def plot_helix_top_dynamic(
     plt.tight_layout()
     plt.savefig(out_png, dpi=300)
     plt.close()
+
 
 def plot_helix_angle_timeseries(
     replica_results,
@@ -1652,6 +1762,7 @@ def plot_helix_angle_timeseries(
     plt.close()
 
 
+
 ##############
 # Run the script
 ##############
@@ -1739,6 +1850,151 @@ print(f"Saved helix pairwise distances to {out_helix_dist_csv}")
 
 print("Finished Functions (Q(t), occ, per_res, top_dynamic)\n\n")
 
+# # Quando tiver mais de um sistema feito:
+# top_changed_ca, all_changed_ca = compare_contact_occupancy_between_systems(
+#     pairs_ca,
+#     resids,
+#     occ_ca_mean_APO,
+#     occ_ca_mean_LPC,
+#     label_A="APO",
+#     label_B="LPC",
+#     top_n=25
+# )
+# top_changed_heavy, all_changed_heavy = compare_contact_occupancy_between_systems(
+#     pairs_heavy,
+#     resids,
+#     occ_heavy_mean_APO,
+#     occ_heavy_mean_LPC,
+#     label_A="APO",
+#     label_B="LPC",
+#     top_n=25
+# )
+
+## occ_ca_mean_APO comes from occ_ca_mean, occ_ca_sd = mean_sd_across_replicas(replica_results_APO,"occ_ca")
+## ^^ olhar na conversa quando e como cada uma dessas variáveis é feita
+
+
+# Exportação de dados formatados para pca (tabela larga / tidy data)
+
+print("\n--> Gerando e exportando as matrizes isoladas para PCA...")
+
+window_size_ns = 50.0   # Tamanho da janela temporal (em ns)
+q_threshold = 0.70      # Threshold de estabilidade para Q
+pca_out_dir = os.path.join(out_dir, "pca_tables")
+os.makedirs(pca_out_dir, exist_ok=True)
+
+# Listas separadas para evitar misturar unidades amostrais e NaNs
+summary_q_global_rows  = []
+summary_q_packing_rows = []
+window_q_global_rows   = []
+window_q_packing_rows  = []
+
+summary_dist_rows  = []
+summary_angle_rows = []
+window_dist_rows   = []
+window_angle_rows  = []
+
+for rep_name, res in replica_results.items():
+    
+    # A. CONTATOS NATIVOS (GLOBAL vs PACKING)
+    times_ns = res["times_ns"]
+    q_glob = res["Q_global"]
+    q_pack = res["Q_pack"]
+    n_native_ca = len(res["pairs_ca"])
+    n_native_heavy = len(res["pairs_heavy"])
+    
+    # A1. Replica Summary (Com estatísticas completas)
+    stats_g_full = compute_stats_dictionary(q_glob, threshold=q_threshold)
+    stats_p_full = compute_stats_dictionary(q_pack, threshold=q_threshold)
+    
+    summary_q_global_rows.append({
+        "system": system_name, "replica": rep_name, "sample_type": "replica_summary",
+        "time_start_ns": times_ns[0], "time_end_ns": times_ns[-1], "metric": "Q_global",
+        "Q_mean": stats_g_full["mean"], "Q_sd": stats_g_full["sd"], "Q_median": stats_g_full["median"],
+        "Q_min": stats_g_full["min"], "Q_max": stats_g_full["max"], "fraction_Q_above_threshold": stats_g_full["fraction_above"], "n_native_contacts": n_native_ca
+    })
+    summary_q_packing_rows.append({
+        "system": system_name, "replica": rep_name, "sample_type": "replica_summary",
+        "time_start_ns": times_ns[0], "time_end_ns": times_ns[-1], "metric": "Q_packing",
+        "Q_mean": stats_p_full["mean"], "Q_sd": stats_p_full["sd"], "Q_median": stats_p_full["median"],
+        "Q_min": stats_p_full["min"], "Q_max": stats_p_full["max"], "fraction_Q_above_threshold": stats_p_full["fraction_above"], "n_native_contacts": n_native_heavy
+    })
+    
+    # A2. Time Windows (Apenas métricas diretas, sem colunas de variabilidade para evitar redundância)
+    windows = get_time_window_indices(times_ns, window_size_ns)
+    for t_start, t_end, idxs in windows:
+        window_q_global_rows.append({
+            "system": system_name, "replica": rep_name, "sample_type": "time_window",
+            "time_start_ns": t_start, "time_end_ns": t_end, "metric": "Q_global", # t_end agora é nominal!
+            "Q_mean": float(np.mean(q_glob[idxs])), "n_native_contacts": n_native_ca
+        })
+        window_q_packing_rows.append({
+            "system": system_name, "replica": rep_name, "sample_type": "time_window",
+            "time_start_ns": t_start, "time_end_ns": t_end, "metric": "Q_packing", # t_end agora é nominal!
+            "Q_mean": float(np.mean(q_pack[idxs])), "n_native_contacts": n_native_heavy
+        })
+
+    # B. HÉLICES (ORDEM FIXA DE COLUNAS GARANTIDA POR SORTED)
+    h_times = res["helix_times_ns"]
+    h_dist_dict = res["helix_dist"]
+    h_angle_dict = res["helix_angle"]
+    
+    # REGRA DE OURO: sorted() garante que TM1_TM2 venha antes de TM1_TM3 em qualquer sistema!
+    helix_pairs = sorted(list(h_dist_dict.keys()))
+    
+    # B1. Replica Summary Base Dictionaries
+    row_d_summary = {"system": system_name, "replica": rep_name, "sample_type": "replica_summary", "time_start_ns": h_times[0], "time_end_ns": h_times[-1], "metric": "helix_distance"}
+    row_a_summary = {"system": system_name, "replica": rep_name, "sample_type": "replica_summary", "time_start_ns": h_times[0], "time_end_ns": h_times[-1], "metric": "helix_angle"}
+    
+    for pair in helix_pairs:
+        pair_label = f"{pair[0]}_{pair[1]}"
+        # Adiciona médias e desvios na tabela de resumos
+        row_d_summary[f"{pair_label}_dist_mean"] = float(np.mean(h_dist_dict[pair]))
+        row_d_summary[f"{pair_label}_dist_sd"]   = float(np.std(h_dist_dict[pair]))
+        row_a_summary[f"{pair_label}_angle_mean"] = float(np.mean(h_angle_dict[pair]))
+        row_a_summary[f"{pair_label}_angle_sd"]  = float(np.std(h_angle_dict[pair]))
+        
+    summary_dist_rows.append(row_d_summary)
+    summary_angle_rows.append(row_a_summary)
+    
+    # B2. Time Windows (Limpas: SEM as colunas _sd para exterminar os NaNs)
+    h_windows = get_time_window_indices(h_times, window_size_ns)
+    for t_start, t_end, idxs in h_windows:
+        row_d_win = {"system": system_name, "replica": rep_name, "sample_type": "time_window", "time_start_ns": t_start, "time_end_ns": t_end, "metric": "helix_distance"}
+        row_a_win = {"system": system_name, "replica": rep_name, "sample_type": "time_window", "time_start_ns": t_start, "time_end_ns": t_end, "metric": "helix_angle"}
+        
+        for pair in helix_pairs:
+            pair_label = f"{pair[0]}_{pair[1]}"
+            # Apenas a média da janela entra aqui
+            row_d_win[f"{pair_label}_dist_mean"] = float(np.mean(h_dist_dict[pair][idxs]))
+            row_a_win[f"{pair_label}_angle_mean"] = float(np.mean(h_angle_dict[pair][idxs]))
+            
+        window_dist_rows.append(row_d_win)
+        window_angle_rows.append(row_a_win)
+
+# SALVAMENTO INDEPENDENTE (ARQUIVOS TOTALMENTE SEPARADOS)
+# Dicionário de mapeamento para automatizar a gravação limpa no disco
+exports = {
+    "PCA_summary_contacts_global.csv": summary_q_global_rows,
+    "PCA_summary_contacts_packing.csv": summary_q_packing_rows,
+    "PCA_window_contacts_global.csv": window_q_global_rows,
+    "PCA_window_contacts_packing.csv": window_q_packing_rows,
+    "PCA_summary_helix_distances.csv": summary_dist_rows,
+    "PCA_summary_helix_angles.csv": summary_angle_rows,
+    "PCA_window_helix_distances.csv": window_dist_rows,
+    "PCA_window_helix_angles.csv": window_angle_rows
+}
+
+for filename, rows in exports.items():
+    df = pd.DataFrame(rows)
+    path = os.path.join(pca_out_dir, f"{filename.split('.csv')[0]}_{system_name}.csv")
+    df.to_csv(path, index=False)
+    print(f"   [OK] {filename.split('.csv')[0]} salvo em: {path}")
+
+print("--> Exportação concluída! Seus arquivos estão blindados contra NaNs e prontos para o PCA.")
+
+
+
 
 #%%
 # Plot the Graphs
@@ -1825,6 +2081,20 @@ plot_contact_occupancy_map_seaborn(
     out_png=out_contact_occupancy_map_seaborn_HA
 )
 
+
+# plot_time_resolved_contacts_seaborn(
+#     bin_centers_ns,
+#     occ_bins_mean,
+#     out_png=out_time_resolved_contacts_seaborn
+# )
+# 
+# plot_time_resolved_contacts_plotly(
+#     bin_centers_ns,
+#     occ_bins_mean,
+#     out_html=out_time_resolved_contacts_plotly
+# )
+
+
 plot_top_dynamic_contacts(
     top_dynamic_ca,
     title=f"Principais contatos dinâmicos entre Cα — {system_name}",
@@ -1838,6 +2108,7 @@ plot_top_dynamic_contacts(
     out_png=out_top_dynamic_contacts_HA,
     color=system_color
 )
+
 
 # TM Helix inter-distance and crossing angle plots
 
@@ -1880,5 +2151,17 @@ plot_helix_angle_timeseries(
     color=system_color,
 )
 
+
+
+
+# # Quando tiver mais de um feito e for comparar:
+# plot_top_changed_contacts_between_systems(
+#     top_changed_heavy,
+#     title="Top ligand-induced packing contact changes: LPC vs APO",
+#     out_png="NC_top_changed_HA_LPC_vs_APO.png"
+# )
+
 print(f"\nDone with Native Contacts — {system_name}")
 print(f"Outputs saved at {out_dir} as \"NC_[...]\" and  as \"HX_[...]\"")
+
+# %%
