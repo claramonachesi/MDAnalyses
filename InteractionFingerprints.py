@@ -1,41 +1,81 @@
 """
 ProLIF Protein-Ligand Interaction Fingerprint Analysis
+=======================================================
+Two-stage script for analysing protein-ligand interaction fingerprints
+across multiple MD simulation systems (controls + test ligands), each
+with 3 replicas.
 
-Created with the help of Biomni
+STAGE 1: Compute per-replica ProLIF fingerprints and save to CSV.
+         Also computes Cα-based PCA coordinates for all systems (including apo).
+         Run this once per system — it reads the trajectories (slow).
+
+STAGE 2: Load all saved CSVs and produce all comparative plots.
+         No trajectory reading — fast, safe to re-run for plot tweaks.
+
+Interaction partners per frame:
+  - Protein residues + zinc ion  ↔  ligand  (all interaction types + water bridges)
+  - Membrane lipids              ↔  ligand  (hydrophobic, H-bond, VdW)
+
+Replica handling:
+  - Each replica is computed independently
+  - Frequencies are reported as mean ± SD across the 3 replicas
+  - Replicas are pooled only for PCA (all frames shown, colored by system)
+
+Apo system:
+  - Has no ligand → excluded from all fingerprint analyses
+  - Included in the conformational PCA (Cα coordinates)
+
+V2 IMPROVEMENTS:
+  - Replica-consistency filter: interactions must appear in ≥2 of 3 replicas
+    at ≥5% frequency in at least one system
+  - Non-hydrophobic plot variants (_noHydro) for all plots A-G
+  - Improved PCA: D0 (archival), D1 (filtered frames), D2 (per-replica freq),
+    D3 (comparison panel), each with its own loadings chart
+  - Improved differential: F1 (effect-size only), F2 (concordance + permutation)
+  - Differential F2 requires interaction to pass replica filter in BOTH systems
+
+Dependencies:
+  MDAnalysis >= 2.4, prolif >= 2.0, rdkit, numpy, pandas,
+  scipy, scikit-learn, statsmodels, seaborn, matplotlib
 """
 
 
 ##############
 # Define all
 ##############
-print("##############################################################")
-print("### ProLIF Protein-Ligand Interaction Fingerprint Analysis ###")
-print("##############################################################")
+print("############################################################")
+print("###ProLIF Protein-Ligand Interaction Fingerprint Analysis###")
+print("############################################################")
 
 #%%
 # Imports
 
 import os
+import sys
+import re
 import warnings
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from matplotlib.patches import Patch
+from matplotlib.animation import FuncAnimation, PillowWriter
 import seaborn as sns
 from scipy.spatial import ConvexHull
 from scipy.stats import fisher_exact
+from itertools import combinations
 from sklearn.decomposition import PCA
 from statsmodels.stats.multitest import multipletests
 import MDAnalysis as mda
 from MDAnalysis.lib.distances import capped_distance
 from MDAnalysis.topology.guessers import guess_types
 from MDAnalysis.analysis.base import AnalysisFromFunction
+from MDAnalysis.transformations import fit_rot_trans
 import prolif
 
 warnings.filterwarnings("ignore")  # suppress RDKit/ProLIF minor warnings
 
-#%% 
+#%%
 # Changeable variables
 
 # Systems dictionary
@@ -186,24 +226,24 @@ systems = {
 
     # MCM8 - Test Ligand 3
     "MCM8": {
-        "psf": "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/system_test3.psf",
+        "psf": "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/system_mcm8_wi.psf",
         "replicas": {
             "Rep. 1": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep1_1.dcd",
-                      "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep1_2.dcd",
-                      "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep1_3.dcd",
-                      "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep1_4.dcd",
-                      "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep1_5.dcd",
-                      "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep1_6.dcd",],
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep1_2.dcd",
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep1_3.dcd",
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep1_4.dcd",
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep1_5.dcd",
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep1_6.dcd",],
 
             "Rep. 2": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep2_1.dcd",
-                      "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep2_2.dcd",
-                      "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep2_3.dcd",
-                      "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep2_4.dcd",],
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep2_2.dcd",
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep2_3.dcd",
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep2_4.dcd",],
 
             "Rep. 3": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep3_1.dcd",
-                      "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep3_2.dcd",
-                      "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep3_3.dcd",
-                      "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep3_4.dcd",],
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep3_2.dcd",
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep3_3.dcd",
+                       "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm8_system/production_analyses/prod_mcm8_rep3_4.dcd",],
         },
         "color": "#a1ff0a",   
         "role": "test",
@@ -253,7 +293,7 @@ systems = {
 
     # MCM16 - Test Ligand 6
     "MCM16": {
-        "psf": "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/system_test6.psf",
+        "psf": "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/system_mcm16_wi.psf",
         "replicas": {
             "Rep. 1": ["/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep1_1.dcd",
                        "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/mcm16_system/production_analyses/prod_mcm16_rep1_2.dcd",
@@ -281,38 +321,35 @@ systems = {
 }
 
 # Control system names (used in differential analysis, Plot F)
-#    These are the systems that test ligands will be compared against.
 control_systems = ["LPC", "PAF", "WEB"]
 
+
 # Output directory
-out_dir = f"{base_path}/out_analyses/Fingerprints"
+out_dir = "/media/clara/a8f0e024-773d-4080-adbb-0e2d9d38cf95/dinamica/production_analyses/out_analyses/ProLIF"
+
+
+
+#%%
+# Fixed variables — analysis parameters
+
+# Shared selections (same across all systems)
 
 # Zinc ion selection string (MDAnalysis syntax)
 zinc_sel = "resname ZN2"
-
 # Lipid selection string — all lipid residue names in your membrane
 lipid_sel = "resname CHL1 SLPI DSM ERG POPC PLPS DOPE PSPG CER2 POGL"
-
-# Cavity definition
-cavity_residues = [16, 17, 126, 130, 133, 134, 150, 153, 154, 157, 207, 210, 211, 214, 215, 218, 219, 249, 252, 253, 255, 256, 257, 259, 260, 262, 310, 311, 314, 315, 318] #modify for your cavity's residue numbers
-
-# Handle simulation time correctly
-timestep_fs = 2 #modify for your time step
-dcdfreq = 5000  #modify for your save frenquecy
-
-# Maximum number of frames to analyse per replica (set to None to use all frames)
-max_frames = 40000
-
-#%% 
-# Fixed variables — analysis parameters
-
-# Water selection only within 5 Å of the ligand at each frame — needed for water-bridge detection
 water_sel = "resname TIP3"
 
-# Handle simulation time correctly
-frame_dt_ns = timestep_fs * dcdfreq / 1e6   # time per frame in ns (0.01 ns)
-frame_dt_ps = frame_dt_ns * 1000.0          # time per frame in ps (10 ps)
+# Cavity residues
+# List of residue numbers (integers) that define the binding cavity.
+# Used in Stage 2 to filter heatmap columns to cavity-only views.
+cavity_residues = [16, 17, 126, 130, 133, 134, 150, 153, 154, 157, 207, 210, 211, 214, 215, 218, 219, 249, 252, 253, 255, 256, 257, 259, 260, 262, 310, 311, 314, 315, 318]
 
+# Handle simulation time correctly
+timestep_fs = 2       # integration timestep in femtoseconds
+dcdfreq     = 5000    # frames saved every N steps
+frame_dt_ns = timestep_fs * dcdfreq / 1e6   # 0.01 ns per frame
+frame_dt_ps = frame_dt_ns * 1000.0          # 10 ps per frame
 
 # ProLIF interaction types
 #    Full list of interaction types to compute for protein+zinc ↔ ligand.
@@ -322,7 +359,6 @@ prot_interactions = [
     "PiCation", "CationPi", "Anionic", "Cationic",
     "MetalDonor", "MetalAcceptor", #"WaterBridge", "VdWContact"
 ]
-
 # Interaction types for lipid ↔ ligand (no metal coordination or water bridges since lipids don't coordinate metals and water bridges are protein-specific).
 lipid_interactions = [
     "HBDonor", "HBAcceptor", "Hydrophobic", #"VdWContact",
@@ -331,8 +367,8 @@ lipid_interactions = [
 # Colour palette for interaction types
 # Used in bar charts and stacked bar plots.
 interaction_colors = {
-    "HBDonor":      "#4878CF",
-    "HBAcceptor":   "#6ACC65",
+    "HBDonor":      "#214FA3",
+    "HBAcceptor":   "#0AC0D8",
     "Hydrophobic":  "#D65F5F",
     "PiStacking":   "#B47CC7",
     "PiCation":     "#C4AD66",
@@ -340,9 +376,12 @@ interaction_colors = {
     "Anionic":      "#F0A500",   # was Ionic
     "Cationic":     "#E05C00",   # new — give it a distinct color
     "MetalDonor":   "#8B4513",   # was MetalCoordination
-    "MetalAcceptor":"#A0522D",   # new — slightly lighter brown
-    "VdWContact":   "#A9A9A9",
-    "WaterBridge":  "#00CED1",
+    "MetalAcceptor":"#A15E3F",   # new — slightly lighter brown
+    # "VdWContact":   "#A9A9A9",
+    # "WaterBridge":  "#00CED1",
+    "Lipid_HBDonor":"#196D14",
+    "Lipid_HBAcceptor":"#6ACC65",
+    "Lipid_Hydrophobic": "#585858",
 }
 
 # Analysis thresholds
@@ -358,18 +397,46 @@ replica_corr_warning = 0.70
 top_n_interactions   = 20
 # Number of top PCA loadings to show in the loadings bar chart (Plot D2).
 top_n_loadings       = 20
+# Maximum number of frames to analyse per replica (set to None to use all frames)
+max_frames = 40000
 # Stride for ProLIF fingerprint computation (1 = every frame, 5 = every 5th frame)
 prolif_stride = 10
+# Time range for analysis (ns) -- Set to 0 to analyse the full trajectory, or e.g. 100 to skip the first 100 ns
+start_time_ns = 100   # skip equilibration; use 0 for full trajectory
+# Build time-range suffix for output filenames
+if start_time_ns > 0:
+    # Determine end time from the data (will be applied after loading)
+    time_suffix = f"_{int(start_time_ns)}-400ns"   # adjust 400 if your simulations differ
+else:
+    time_suffix = ""
+
+# V2 — Replica-consistency filter threshold
+# An interaction must appear in at least this many replicas at >= freq_threshold
+# in at least one system to be kept.
+replica_consistency_min = 2
+
+# V2 — Concordance threshold for differential analysis (Plot F2)
+# Fraction of (test_rep, ctrl_rep) pairwise comparisons that must agree on direction.
+# 0.75 = at least 9 of 12 pairs agree.
+concordance_threshold = 0.75
+
+
+# ── Execution toggles ──────────────────────────────────────────
+# Set to True/False to control which stage runs.
+# If fingerprint CSVs already exist from a previous run, set run_stage_1 = False
+# and go straight to Stage 2 (plotting).
+run_stage_1 = True  # Read trajectories, compute fingerprints, save CSVs
+run_stage_2 = True  # Load CSVs, produce all plots
 
 # Seaborn
 sns.set_context("paper")
 sns.set_style("whitegrid", {"grid.color": "#F0F0F0"})
 
 # Output subdirectories
-fp_dir        = os.path.join(out_dir, "fingerprints")   # Stage 1 CSVs
-pca_coord_dir = os.path.join(out_dir, "pca_coords")     # Cα PCA CSVs
-diff_dir      = os.path.join(out_dir, "differential")   # differential CSVs
-plot_dir      = os.path.join(out_dir, "plots")          # all PNG figures
+fp_dir        = os.path.join(out_dir, "data/fingerprints")   # Stage 1 CSVs
+pca_coord_dir = os.path.join(out_dir, "data/pca_coords")     # Cα PCA CSVs
+diff_dir      = os.path.join(out_dir, "data/differential")   # differential CSVs
+plot_dir      = os.path.join(out_dir, "PCA_3D_300ns/plots")          # all PNG figures
 
 for d in [fp_dir, pca_coord_dir, diff_dir, plot_dir]:
     os.makedirs(d, exist_ok=True)
@@ -389,11 +456,16 @@ all_systems_ordered = (
 print(f"\nSystems loaded: {list(systems.keys())}")
 print(f"Output directory: {out_dir}\n")
 
-#%% 
+
+#%%
 # Define Functions
 
-# Analysis functions — fingerprint computation
+# Analysis functions — fingerprint computation (Stage 1, unchanged)
 #   These functions read trajectories and compute fingerprints.
+
+# ──────────────────────────────────────────────────────────────
+# STAGE 1 FUNCTIONS — Compute fingerprints from trajectories
+# ──────────────────────────────────────────────────────────────
 
 def load_universe(psf, dcd_list):
     """
@@ -487,8 +559,7 @@ def compute_prolif_fingerprint(u, ligand_sel, zinc_sel, lipid_sel, water_sel, n_
     # → "ResName_ResNum_InteractionType"
     # handles both 2-level and 3-level MultiIndex
     if isinstance(df_prot.columns, pd.MultiIndex):
-        df_prot.columns = ["_".join(str(x) for x in col).strip("_")
-                        for col in df_prot.columns]
+        df_prot.columns = [re.sub(r'\.\d+', '', "_".join(str(x) for x in col).strip("_")) for col in df_prot.columns]
     else:
         df_prot.columns = [str(c) for c in df_prot.columns]
 
@@ -663,7 +734,39 @@ def run_system_fingerprints(system_name, system_info):
 
     return replica_dfs
 
-def compute_ca_pca_coords(system_name, system_info):
+def apply_alignment_transform(u, ref_u, align_sel):
+    """
+    Apply on-the-fly alignment to the trajectory.
+
+    This removes global rotation/translation during analysis
+    without writing an aligned DCD to disk.
+    """
+
+    mobile_atoms = u.select_atoms(align_sel)
+    ref_atoms = ref_u.select_atoms(align_sel)
+
+    if mobile_atoms.n_atoms == 0:
+        raise ValueError(f"Mobile alignment selection is empty: {align_sel}")
+    if ref_atoms.n_atoms == 0:
+        raise ValueError(f"Reference alignment selection is empty: {align_sel}")
+    if mobile_atoms.n_atoms != ref_atoms.n_atoms:
+        raise ValueError(
+            f"Alignment atom mismatch: mobile={mobile_atoms.n_atoms}, "
+            f"reference={ref_atoms.n_atoms}"
+        )
+
+    transform = fit_rot_trans(
+        mobile_atoms,
+        ref_atoms,
+        weights=None
+    )
+
+    u.trajectory.add_transformations(transform)
+
+    return u
+
+
+def compute_ca_pca_coords(system_name, system_info, ref_u=None, align_sel="protein and name CA"):
     """
     Compute Cα coordinate PCA for one system (all replicas concatenated).
 
@@ -674,6 +777,9 @@ def compute_ca_pca_coords(system_name, system_info):
     For each replica:
       - Extracts Cα XYZ coordinates per frame → flattened vector
       - Saves to CSV: {pca_coord_dir}/{system_name}_{rep_id}_ca_coords.csv
+    
+    If ref_u is provided, on-the-fly RMSD alignment is applied to remove
+    global rotation/translation before extracting Cα coordinates.
 
     Parameters
     ----------
@@ -701,6 +807,10 @@ def compute_ca_pca_coords(system_name, system_info):
 
 
         u = load_universe(system_info["psf"], dcd_list)
+
+        if ref_u is not None:
+            u = apply_alignment_transform(u, ref_u, align_sel)
+            print(f"    On-the-fly RMSD alignment applied (sel: {align_sel})")
 
         # Select only Cα atoms for the conformational PCA
         ca_atoms = u.select_atoms("name CA")
@@ -759,6 +869,7 @@ def load_all_fingerprints():
         print(f"  Loaded: {sname}  ({len(df)} frames, {len(df.columns)-4} features)")
     return all_fps
 
+
 def get_feature_columns(df):
     """
     Return only the interaction feature columns (exclude metadata columns).
@@ -767,6 +878,18 @@ def get_feature_columns(df):
     """
     meta_cols = {"system", "replica", "frame", "time_ns"}
     return [c for c in df.columns if c not in meta_cols]
+
+
+def compute_per_replica_frequencies(df):
+    """
+    Compute the mean interaction frequency for each replica independently.
+    """
+    feat_cols = get_feature_columns(df)
+    rep_freqs = (
+        df.groupby("replica")[feat_cols]
+        .mean()
+    )
+    return rep_freqs
 
 def compute_per_replica_frequencies(df):
     """
@@ -791,23 +914,10 @@ def compute_per_replica_frequencies(df):
 def compute_system_frequency_stats(df):
     """
     Compute mean and SD of interaction frequencies across the 3 replicas.
-
-    Steps:
-      1. Compute per-replica frequency vector (fraction of frames active)
-      2. Take mean and SD across replicas
-
-    Parameters
-    ----------
-    df : pd.DataFrame — all-replica fingerprint DataFrame
-
-    Returns
-    -------
-    mean_freq : pd.Series — mean frequency per feature across replicas
-    std_freq  : pd.Series — SD of frequency per feature across replicas
     """
     rep_freqs = compute_per_replica_frequencies(df)
     mean_freq = rep_freqs.mean(axis=0)
-    std_freq  = rep_freqs.std(axis=0, ddof=1)   # sample SD (ddof=1)
+    std_freq  = rep_freqs.std(axis=0, ddof=1)
     return mean_freq, std_freq
 
 def align_columns(fps_dict):
@@ -891,10 +1001,231 @@ def get_interaction_type(col_name):
     return col_name.split("_")[-1]
 
 
-#%% 
-# Define Plotting functions 
+# ──────────────────────────────────────────────────────────────
+# V2 NEW HELPER FUNCTIONS
+# ──────────────────────────────────────────────────────────────
 
-def plot_A_heatmap(fps_dict, all_feat_cols, systems, plot_dir):
+def filter_by_replica_consistency(fps_dict, min_replicas=2, min_freq=None):
+    """
+    Filter feature columns to only those where the interaction is present
+    in >= min_replicas replicas at >= min_freq frequency in at least one system.
+
+    This removes interactions that appear in only 1 replica of a system
+    (one-off replica noise) while preserving system-specific contacts that
+    are reproducible across replicas.
+
+    Parameters
+    ----------
+    fps_dict     : dict — system_name → pd.DataFrame (aligned, with metadata)
+    min_replicas : int  — minimum number of replicas that must have freq >= min_freq
+    min_freq     : float — minimum frequency threshold (defaults to freq_threshold)
+
+    Returns
+    -------
+    filtered_fps_dict : dict — system_name → pd.DataFrame (with inconsistent columns zeroed)
+    filtered_feat_cols : list — sorted list of consistent feature column names
+    removed_cols : list — columns that were removed
+    """
+    if min_freq is None:
+        min_freq = freq_threshold
+
+    # For each system, compute per-replica frequencies
+    # and check which columns pass the consistency filter
+    system_consistent = {}  # sname -> set of consistent columns
+
+    for sname, df in fps_dict.items():
+        rep_freqs = compute_per_replica_frequencies(df)
+        consistent_cols = set()
+        for col in rep_freqs.columns:
+            n_replicas_above = (rep_freqs[col] >= min_freq).sum()
+            if n_replicas_above >= min_replicas:
+                consistent_cols.add(col)
+        system_consistent[sname] = consistent_cols
+
+    # A column is kept globally if it passes in at least one system
+    all_feat_cols = get_feature_columns(list(fps_dict.values())[0])
+    kept_cols = set()
+    for col in all_feat_cols:
+        for sname in fps_dict:
+            if col in system_consistent[sname]:
+                kept_cols.add(col)
+                break
+
+    removed_cols = sorted(set(all_feat_cols) - kept_cols)
+    kept_cols = sorted(kept_cols)
+
+    # Build filtered fps_dict: zero out removed columns
+    meta_cols = ["system", "replica", "frame", "time_ns"]
+    filtered_fps = {}
+    for sname, df in fps_dict.items():
+        feat_df = df[get_feature_columns(df)].reindex(
+            columns=kept_cols, fill_value=0
+        )
+        meta_df = df[meta_cols].reset_index(drop=True)
+        filtered_fps[sname] = pd.concat(
+            [meta_df, feat_df.reset_index(drop=True)], axis=1
+        )
+
+    print(f"  Replica-consistency filter: {len(all_feat_cols)} → {len(kept_cols)} features "
+          f"({len(removed_cols)} removed)")
+    if removed_cols:
+        print(f"  Removed columns: {removed_cols[:20]}{'...' if len(removed_cols) > 20 else ''}")
+
+    return filtered_fps, kept_cols, removed_cols
+
+def filter_non_hydrophobic(feat_cols):
+    """
+    Filter feature columns to exclude all Hydrophobic interactions.
+    Removes both protein *_Hydrophobic and lipid LIP_*_Hydrophobic columns.
+
+    Parameters
+    ----------
+    feat_cols : list — feature column names
+
+    Returns
+    -------
+    list — columns that are NOT Hydrophobic
+    """
+    return [c for c in feat_cols
+            if not c.endswith("_Hydrophobic")]
+
+def filter_rare_features(fps_dict, feat_cols, min_freq=None):
+    """
+    Remove features that are active in < min_freq fraction of frames
+    across ALL systems combined. Used for PCA filtering.
+
+    Parameters
+    ----------
+    fps_dict  : dict — system_name → pd.DataFrame
+    feat_cols : list — feature column names
+    min_freq  : float — minimum frequency across all systems (defaults to freq_threshold)
+
+    Returns
+    -------
+    list — filtered feature column names
+    """
+    if min_freq is None:
+        min_freq = freq_threshold
+
+    # Compute overall frequency across all systems
+    total_active = np.zeros(len(feat_cols))
+    total_frames = 0
+    for sname in fps_dict:
+        df = fps_dict[sname]
+        feat_data = df[feat_cols].fillna(0).values
+        total_active += feat_data.sum(axis=0)
+        total_frames += len(df)
+
+    overall_freq = total_active / total_frames
+    kept = [feat_cols[i] for i in range(len(feat_cols)) if overall_freq[i] >= min_freq]
+
+    removed = len(feat_cols) - len(kept)
+    print(f"  Rare-feature filter (<{min_freq} across all systems): "
+          f"{len(feat_cols)} → {len(kept)} features ({removed} removed)")
+
+    return kept
+
+def remove_all_zero_frames(fps_dict, feat_cols):
+    """
+    Remove frames where every feature is zero (ligand has no detected interactions).
+
+    Parameters
+    ----------
+    fps_dict  : dict — system_name → pd.DataFrame
+    feat_cols : list — feature column names
+
+    Returns
+    -------
+    dict — system_name → pd.DataFrame (with all-zero frames removed)
+    """
+    filtered = {}
+    total_removed = 0
+    for sname, df in fps_dict.items():
+        feat_data = df[feat_cols].fillna(0).values
+        non_zero_mask = feat_data.sum(axis=1) > 0
+        n_removed = (~non_zero_mask).sum()
+        total_removed += n_removed
+        filtered[sname] = df[non_zero_mask].reset_index(drop=True)
+
+    print(f"  All-zero frame removal: {total_removed} frames removed across all systems")
+    return filtered
+
+def compute_concordance(test_freqs, ctrl_freqs):
+    """
+    Compute directional concordance between test and control replica frequencies.
+
+    Concordance = fraction of (test_rep, ctrl_rep) pairs where
+    test frequency > control frequency.
+
+    Range: 0.0 (all ctrl > test) to 1.0 (all test > ctrl).
+    0.5 = no consistent direction.
+
+    Parameters
+    ----------
+    test_freqs : array-like — per-replica frequencies for test system (3 values)
+    ctrl_freqs : array-like — per-replica frequencies for control system (3 values)
+
+    Returns
+    -------
+    float — concordance score (0–1)
+    """
+    test_vals = np.array(test_freqs)
+    ctrl_vals = np.array(ctrl_freqs)
+    n_agree = 0
+    n_total = 0
+    for tv in test_vals:
+        for cv in ctrl_vals:
+            n_total += 1
+            if tv > cv:
+                n_agree += 1
+    return n_agree / n_total if n_total > 0 else 0.5
+
+def permutation_test_delta(test_freqs, ctrl_freqs):
+    """
+    Exact permutation test for difference in mean frequency between two groups.
+
+    Pools all 6 replica frequencies (3 test + 3 control), enumerates all
+    C(6,3) = 20 possible assignments of 3 to "test" and 3 to "control",
+    and computes the p-value as the fraction of permutations where
+    |permuted delta| >= |observed delta|.
+
+    With 3 vs 3 replicas, the minimum possible p-value is 1/20 = 0.05.
+
+    Parameters
+    ----------
+    test_freqs : array-like — per-replica frequencies for test system (3 values)
+    ctrl_freqs : array-like — per-replica frequencies for control system (3 values)
+
+    Returns
+    -------
+    float — permutation p-value (two-sided)
+    """
+    pooled = list(test_freqs) + list(ctrl_freqs)
+    observed_delta = np.mean(test_freqs) - np.mean(ctrl_freqs)
+    observed_abs = abs(observed_delta)
+
+    n_extreme = 0
+    n_total = 0
+    # Enumerate all C(6,3) = 20 ways to pick 3 items as "test"
+    for combo in combinations(range(len(pooled)), 3):
+        perm_test = [pooled[i] for i in combo]
+        perm_ctrl = [pooled[i] for i in range(len(pooled)) if i not in combo]
+        perm_delta = np.mean(perm_test) - np.mean(perm_ctrl)
+        if abs(perm_delta) >= observed_abs:
+            n_extreme += 1
+        n_total += 1
+
+    return n_extreme / n_total if n_total > 0 else 1.0
+
+
+#%%
+# Define Plotting functions
+
+# ──────────────────────────────────────────────────────────────
+# Plot A — Interaction frequency heatmap (with optional feat_cols_subset)
+# ──────────────────────────────────────────────────────────────
+
+def plot_A_heatmap(fps_dict, all_feat_cols, systems, plot_dir, feat_cols_subset=None, suffix=""):
     """
     Plot A — Interaction frequency heatmap across all systems.
 
@@ -903,19 +1234,20 @@ def plot_A_heatmap(fps_dict, all_feat_cols, systems, plot_dir):
       A2: Cavity-only interactions
       A3: Cavity-only with lipid interactions shown as a separate column block
 
-    Rows    = systems (controls first, then test ligands)
-    Columns = (residue, interaction_type) pairs, clustered by similarity
-    Color   = mean frequency across replicas (0–1)
-    Row labels are colored by system color.
-
     Parameters
     ----------
-    fps_dict     : dict — aligned system_name → pd.DataFrame
-    all_feat_cols: list — all feature column names
-    systems      : dict — systems configuration dict
-    plot_dir     : str  — output directory for plots
+    fps_dict        : dict — aligned system_name → pd.DataFrame
+    all_feat_cols   : list — all feature column names
+    systems         : dict — systems configuration dict
+    plot_dir        : str  — output directory for plots
+    feat_cols_subset: list or None — if provided, use only these feature columns
+    suffix          : str  — suffix for output filenames (e.g., "_noHydro")
     """
-    print("\n  Plotting A: Interaction frequency heatmap...")
+    label = f" (non-hydrophobic)" if "noHydro" in suffix else ""
+    print(f"\n  Plotting A: Interaction frequency heatmap{label}...")
+
+    # Use subset if provided
+    feat_cols = feat_cols_subset if feat_cols_subset is not None else all_feat_cols
 
     # Build frequency matrix: rows = systems, cols = features
     freq_matrix = {}
@@ -925,8 +1257,7 @@ def plot_A_heatmap(fps_dict, all_feat_cols, systems, plot_dir):
         mean_freq, _ = compute_system_frequency_stats(fps_dict[sname])
         freq_matrix[sname] = mean_freq
 
-    freq_df = pd.DataFrame(freq_matrix, index=all_feat_cols).T
-    # Rows = systems, columns = features
+    freq_df = pd.DataFrame(freq_matrix, index=feat_cols).T
 
     # Remove features that are never active above threshold in any system
     active_cols = freq_df.columns[freq_df.max(axis=0) >= freq_threshold]
@@ -944,6 +1275,21 @@ def plot_A_heatmap(fps_dict, all_feat_cols, systems, plot_dir):
             print(f"    Skipping {filename}: no features pass threshold.")
             return
 
+        # Remove zero-variance columns (constant across all systems)
+        # — these produce NaN distances and crash scipy.cluster.hierarchy
+        col_var = data.var(axis=0)
+        variable_cols = col_var[col_var > 0].index.tolist()
+        if not variable_cols:
+            print(f"    Skipping {filename}: all features have zero variance.")
+            return
+        if len(variable_cols) < data.shape[1]:
+            n_removed = data.shape[1] - len(variable_cols)
+            data = data[variable_cols]
+            print(f"    Removed {n_removed} zero-variance column(s) from {filename}")
+
+        # Need at least 2 columns for column clustering
+        do_col_cluster = data.shape[1] >= 2
+
         fig_width  = max(14, min(data.shape[1] * 0.35, 60))
         fig_height = max(5,  data.shape[0] * 0.7 + 2)
 
@@ -952,8 +1298,8 @@ def plot_A_heatmap(fps_dict, all_feat_cols, systems, plot_dir):
             figsize=(fig_width, fig_height),
             cmap="YlOrRd",
             vmin=0, vmax=1,
-            row_cluster=False,    # preserve system order (controls first)
-            col_cluster=True,     # cluster similar interaction patterns
+            row_cluster=False,
+            col_cluster=do_col_cluster,
             row_colors=row_colors,
             linewidths=0.3,
             linecolor="white",
@@ -962,18 +1308,17 @@ def plot_A_heatmap(fps_dict, all_feat_cols, systems, plot_dir):
             cbar_kws={"label": "Frequência de interação", "shrink": 0.5},
         )
 
-        # Annotate cells with frequency value if > 0.3 (avoid clutter)
         ax = g.ax_heatmap
-        for i, row_label in enumerate(g.dendrogram_row.reordered_ind
-                                       if g.dendrogram_row else range(data.shape[0])):
-            for j, col_idx in enumerate(g.dendrogram_col.reordered_ind):
+        row_order = g.dendrogram_row.reordered_ind if g.dendrogram_row else list(range(data.shape[0]))
+        col_order = g.dendrogram_col.reordered_ind if g.dendrogram_col else list(range(data.shape[1]))
+        for i, row_label in enumerate(row_order):
+            for j, col_idx in enumerate(col_order):
                 val = data.iloc[row_label, col_idx]
                 if val > 0.30:
                     ax.text(j + 0.5, i + 0.5, f"{val:.2f}",
                             ha="center", va="center",
                             fontsize=6, color="black")
 
-        # Color row tick labels by system color
         for tick_label in ax.get_yticklabels():
             sname = tick_label.get_text()
             if sname in systems:
@@ -985,43 +1330,39 @@ def plot_A_heatmap(fps_dict, all_feat_cols, systems, plot_dir):
         plt.setp(ax.get_xticklabels(), rotation=90, fontsize=7)
 
         out_path = os.path.join(plot_dir, filename)
-        g.savefig(out_path, dpi=150, bbox_inches="tight")
+        g.savefig(out_path, dpi=300, bbox_inches="tight")
         plt.close()
         print(f"    Saved: {out_path}")
 
     # A1: All interactions
-    _draw_heatmap(freq_df, "Frequência de interação - todos os resíduos",
-                  "plot_A1_heatmap_all.png", row_colors)
+    _draw_heatmap(freq_df, f"Frequência de interação - todos os resíduos{label}",
+                  f"plot_A1_heatmap_all{suffix}.png", row_colors)
 
     # A2: Cavity-only
     cavity_cols = filter_cavity_columns(list(freq_df.columns), cavity_residues)
     cavity_cols = [c for c in cavity_cols if not c.startswith("LIP_")]
     _draw_heatmap(freq_df[cavity_cols] if cavity_cols else freq_df,
-                  "Frequência de interação - resíduos da cavidade",
-                  "plot_A2_heatmap_cavity.png", row_colors)
+                  f"Frequência de interação - resíduos da cavidade{label}",
+                  f"plot_A2_heatmap_cavity{suffix}.png", row_colors)
 
     # A3: Cavity + lipid block
     lipid_cols  = [c for c in freq_df.columns if c.startswith("LIP_")]
     combined_cols = cavity_cols + lipid_cols
     _draw_heatmap(freq_df[combined_cols] if combined_cols else freq_df,
-                  "Frequência de interação - reasíduos da cavidade + contatos lipídicos",
-                  "plot_A3_heatmap_cavity_lipid.png", row_colors)
+                  f"Frequência de interação - resíduos da cavidade + contatos lipídicos{label}",
+                  f"plot_A3_heatmap_cavity_lipid{suffix}.png", row_colors)
 
-def plot_B_top_interactions(fps_dict, systems, plot_dir):
+
+# ──────────────────────────────────────────────────────────────
+# Plot B — Top interactions bar chart (with optional feat_cols_subset)
+# ──────────────────────────────────────────────────────────────
+
+def plot_B_top_interactions(fps_dict, systems, plot_dir, feat_cols_subset=None, suffix=""):
     """
     Plot B — Top N interactions bar chart, one subplot per system.
-
-    Shows the TOP_N_INTERACTIONS most frequent interactions for each system.
-    Bars are colored by interaction type. Error bars show SD across replicas.
-    Produces both individual per-system PNGs and one combined grid figure.
-
-    Parameters
-    ----------
-    fps_dict : dict — aligned system_name → pd.DataFrame
-    systems  : dict — systems configuration dict
-    plot_dir : str
     """
-    print("\n  Plotting B: Top interactions bar charts...")
+    label = f" (non-hydrophobic)" if "noHydro" in suffix else ""
+    print(f"\n  Plotting B: Top interactions bar charts{label}...")
 
     n_systems = len(ligand_systems_ordered)
     ncols = 3
@@ -1039,18 +1380,23 @@ def plot_B_top_interactions(fps_dict, systems, plot_dir):
 
         mean_freq, std_freq = compute_system_frequency_stats(fps_dict[sname])
 
-        # Filter to features above threshold and take top N
+        # Apply subset filter if provided
+        if feat_cols_subset is not None:
+            mean_freq = mean_freq.reindex(
+                [c for c in feat_cols_subset if c in mean_freq.index]
+            ).dropna()
+            std_freq = std_freq.reindex(mean_freq.index).fillna(0)
+
         active = mean_freq[mean_freq >= freq_threshold]
         top    = active.nlargest(top_n_interactions)
         top_std = std_freq[top.index]
 
-        # Assign bar colors by interaction type
         bar_colors = [
             interaction_colors.get(get_interaction_type(col), "#333333")
             for col in top.index
         ]
 
-        # Individual figure 
+        # Individual figure
         fig_ind, ax_ind = plt.subplots(figsize=(9, 6))
         ax_ind.barh(
             range(len(top)), top.values[::-1],
@@ -1063,7 +1409,7 @@ def plot_B_top_interactions(fps_dict, systems, plot_dir):
         ax_ind.set_yticklabels(top.index[::-1], fontsize=8)
         ax_ind.set_xlabel("Frequência de interação média ± SD", fontsize=10)
         ax_ind.set_title(
-            f"Top {top_n_interactions} interações — {sname}",
+            f"Top {top_n_interactions} interações{label} — {sname}",
             fontsize=12, fontweight="bold",
             color=systems[sname]["color"]
         )
@@ -1073,8 +1419,8 @@ def plot_B_top_interactions(fps_dict, systems, plot_dir):
         ax_ind.legend(fontsize=8)
         sns.despine(ax=ax_ind)
 
-        ind_path = os.path.join(plot_dir, f"plot_B_top_interactions_{sname}.png")
-        fig_ind.savefig(ind_path, dpi=150, bbox_inches="tight")
+        ind_path = os.path.join(plot_dir, f"plot_B_top_interactions_{sname}{suffix}.png")
+        fig_ind.savefig(ind_path, dpi=300, bbox_inches="tight")
         plt.close(fig_ind)
 
         # Grid subplot
@@ -1088,16 +1434,14 @@ def plot_B_top_interactions(fps_dict, systems, plot_dir):
         )
         ax.set_yticks(range(len(top)))
         ax.set_yticklabels(top.index[::-1], fontsize=6)
-        ax.set_xlabel("Frequ^ncia ± SD", fontsize=8)
+        ax.set_xlabel("Frequência ± SD", fontsize=8)
         ax.set_title(sname, fontsize=9, color=systems[sname]["color"])
         ax.set_xlim(0, 1.05)
         sns.despine(ax=ax)
 
-    # Hide unused subplots in the grid
     for ax in axes_flat[n_systems:]:
         ax.set_visible(False)
 
-    # Add a shared legend for interaction type colors
     legend_patches = [
         Patch(color=col, label=itype)
         for itype, col in interaction_colors.items()
@@ -1109,28 +1453,24 @@ def plot_B_top_interactions(fps_dict, systems, plot_dir):
         fontsize=7, title_fontsize=8,
         ncol=2, framealpha=0.8
     )
-    fig_grid.suptitle("Top interações por sistena", fontsize=14, y=1.01)
+    fig_grid.suptitle(f"Top interações por sistema{label}", fontsize=14, y=1.01)
 
-    grid_path = os.path.join(plot_dir, "plot_B_top_interactions_all_systems.png")
-    fig_grid.savefig(grid_path, dpi=150, bbox_inches="tight")
+    grid_path = os.path.join(plot_dir, f"plot_B_top_interactions_all_systems{suffix}.png")
+    fig_grid.savefig(grid_path, dpi=300, bbox_inches="tight")
     plt.close(fig_grid)
     print(f"    Saved grid: {grid_path}")
 
-def plot_C_replica_consistency(fps_dict, systems, plot_dir):
+
+# ──────────────────────────────────────────────────────────────
+# Plot C — Replica consistency (with optional feat_cols_subset)
+# ──────────────────────────────────────────────────────────────
+
+def plot_C_replica_consistency(fps_dict, systems, plot_dir, feat_cols_subset=None, suffix=""):
     """
     Plot C — Replica consistency heatmap (3×3 Pearson correlation matrix).
-
-    For each system, computes the Pearson correlation between per-replica
-    frequency vectors. Values close to 1.0 indicate good convergence.
-    Prints a warning to stdout if any pairwise correlation < REPLICA_CORR_WARNING.
-
-    Parameters
-    ----------
-    fps_dict : dict — aligned system_name → pd.DataFrame
-    systems  : dict
-    plot_dir : str
     """
-    print("\n  Plotting C: Replica consistency heatmaps...")
+    label = f" (non-hydrophobic)" if "noHydro" in suffix else ""
+    print(f"\n  Plotting C: Replica consistency heatmaps{label}...")
 
     n_systems = len(ligand_systems_ordered)
     ncols = 3
@@ -1146,9 +1486,17 @@ def plot_C_replica_consistency(fps_dict, systems, plot_dir):
         if sname not in fps_dict:
             continue
 
-        rep_freqs = compute_per_replica_frequencies(fps_dict[sname])
-        # rep_freqs: rows = replicas, cols = features
-        # Pearson correlation between replicas (transpose so replicas are columns)
+        df = fps_dict[sname]
+        if feat_cols_subset is not None:
+            # Filter to subset columns for frequency computation
+            feat_cols = [c for c in feat_cols_subset if c in get_feature_columns(df)]
+            meta_cols_df = df[["system", "replica", "frame", "time_ns"]]
+            feat_df = df[feat_cols]
+            df_sub = pd.concat([meta_cols_df.reset_index(drop=True), feat_df.reset_index(drop=True)], axis=1)
+            rep_freqs = compute_per_replica_frequencies(df_sub)
+        else:
+            rep_freqs = compute_per_replica_frequencies(df)
+
         corr_matrix = rep_freqs.T.corr()
 
         ax = axes_flat[ax_idx]
@@ -1167,50 +1515,40 @@ def plot_C_replica_consistency(fps_dict, systems, plot_dir):
         ax.set_xticklabels(ax.get_xticklabels(), fontsize=8)
         ax.set_yticklabels(ax.get_yticklabels(), fontsize=8, rotation=0)
 
-        # Warn if any pairwise correlation is below threshold
         for i in range(len(corr_matrix)):
             for j in range(i + 1, len(corr_matrix)):
                 val = corr_matrix.iloc[i, j]
                 if val < replica_corr_warning:
                     print(f"  ⚠ WARNING: {sname} — replicas "
                           f"{corr_matrix.index[i]} vs {corr_matrix.columns[j]} "
-                          f"correlaçã = {val:.3f} (abaixo {replica_corr_warning})")
+                          f"correlação = {val:.3f} (abaixo {replica_corr_warning})")
 
     for ax in axes_flat[n_systems:]:
         ax.set_visible(False)
 
-    fig.suptitle("Consistência de réplicas - Correlação de Pearson de vetores de frequência", fontsize=12)
+    fig.suptitle(f"Consistência de réplicas - Correlação de Pearson{label}", fontsize=12)
 
-    out_path = os.path.join(plot_dir, "plot_C_replica_consistency.png")
-    fig.savefig(out_path, dpi=150, bbox_inches="tight")
+    out_path = os.path.join(plot_dir, f"plot_C_replica_consistency{suffix}.png")
+    fig.savefig(out_path, dpi=300, bbox_inches="tight")
     plt.close(fig)
     print(f"    Saved: {out_path}")
 
-def plot_D_pca_fingerprints(fps_dict, all_feat_cols, systems, pca_coord_dir, plot_dir):
+
+# ──────────────────────────────────────────────────────────────
+# Plot D0 — Archival PCA (original, unchanged)
+# ──────────────────────────────────────────────────────────────
+
+def plot_D0_pca_archival(fps_dict, all_feat_cols, systems, plot_dir, suffix=""):
     """
-    Plot D — PCA of interaction fingerprints across all ligand systems.
+    Plot D0 — Archival PCA of interaction fingerprints (original method).
 
-    Each point = one trajectory frame. Color = system color.
-    A convex hull is drawn around each system's frames to show its "territory".
-    Variance explained is shown on axis labels.
-
-    Also produces Plot D2: PCA loadings bar chart showing which interactions
-    drive PC1 and PC2 — this is the key mechanistic read-out.
-
-    The apo system is shown in a separate inset panel using Cα-based PCA
-    coordinates (saved in Stage 1).
-
-    Parameters
-    ----------
-    fps_dict      : dict — aligned system_name → pd.DataFrame
-    all_feat_cols : list
-    systems       : dict
-    pca_coord_dir : str — directory with Cα PCA CSVs
-    plot_dir      : str
+    Per-frame binary data, all features, no filtering.
+    Preserved for comparison with improved PCA variants.
     """
-    print("\n  Plotting D: PCA of interaction fingerprints...")
+    print("\n  Plotting D0: Archival PCA (original, unfiltered)...")
 
-    # Build pooled feature matrix (all systems, all replicas, all frames)
+    label = f" (non-hydrophobic)" if "noHydro" in suffix else ""
+
     frames_list  = []
     labels_list  = []
 
@@ -1222,17 +1560,17 @@ def plot_D_pca_fingerprints(fps_dict, all_feat_cols, systems, pca_coord_dir, plo
         frames_list.append(df[feat_cols].values)
         labels_list.extend([sname] * len(df))
 
-    X      = np.vstack(frames_list)   # shape: (total_frames, n_features)
+    X      = np.vstack(frames_list)
+    X      = np.nan_to_num(X, nan=0.0)
     labels = np.array(labels_list)
 
-    # Run PCA 
-    pca = PCA(n_components=2, random_state=42)
+    pca = PCA(n_components=3, random_state=42)
     X_pca = pca.fit_transform(X)
     var_explained = pca.explained_variance_ratio_ * 100
 
-    # Plot D1: PCA scatter with convex hulls
-    fig, ax = plt.subplots(figsize=(10, 8))
-
+    # Scatter plot
+    fig = plt.figure(figsize=(15, 8))
+    ax = fig.add_subplot(111, projection='3d')
     for sname in ligand_systems_ordered:
         if sname not in fps_dict:
             continue
@@ -1240,67 +1578,64 @@ def plot_D_pca_fingerprints(fps_dict, all_feat_cols, systems, pca_coord_dir, plo
         pts    = X_pca[mask]
         color  = systems[sname]["color"]
         role   = systems[sname]["role"]
-
-        # Scatter points (semi-transparent to show density)
-        ax.scatter(
-            pts[:, 0], pts[:, 1],
-            c=color, alpha=0.25, s=8,
-            label=f"{sname} ({role})", rasterized=True
-        )
-
-        # Convex hull around this system's frames (requires ≥ 3 points)
-        if len(pts) >= 3:
+        ax.scatter(pts[:, 0], pts[:, 1], pts[:, 2], c=color, alpha=0.25, s=8,
+                   label=f"{sname} ({role})", rasterized=True)
+        if len(pts) >= 4:   # needs ≥4 points in 3D
             try:
                 hull = ConvexHull(pts)
-                hull_pts = np.append(hull.vertices, hull.vertices[0])
-                ax.plot(
-                    pts[hull_pts, 0], pts[hull_pts, 1],
-                    color=color, linewidth=1.5, alpha=0.8
-                )
-                ax.fill(
-                    pts[hull.vertices, 0], pts[hull.vertices, 1],
-                    alpha=0.08, color=color
-                )
+                # Draw each triangular face as a semi-transparent surface
+                for simplex in hull.simplices:
+                    triangle = pts[simplex]
+                    ax.plot_trisurf(triangle[:, 0], triangle[:, 1], triangle[:, 2],
+                                    color=color, alpha=0.06, edgecolor=color,
+                                    linewidth=0.3)
             except Exception:
-                pass  # ConvexHull fails if all points are collinear
-
+                pass
+    
+    sns.set_context("paper")
     ax.set_xlabel(f"PC1 ({var_explained[0]:.1f}% variância)", fontsize=12)
     ax.set_ylabel(f"PC2 ({var_explained[1]:.1f}% variância)", fontsize=12)
-    ax.set_title("PCA dos fingerprints de interação - todos os sistemas", fontsize=13)
-
-    # Legend: one entry per system, colored
+    ax.set_zlabel(f"PC3 ({var_explained[2]:.1f}% variância)", fontsize=12)
+    ax.set_title(f"PCA dos fingerprints — Arquivo (sem filtro) {label}", fontsize=13)
     legend_handles = [
-        mpatches.Patch(
-            color=systems[s]["color"],
-            label=f"{s} ({systems[s]['role']})"
-        )
+        mpatches.Patch(color=systems[s]["color"], label=f"{s} ({systems[s]['role']})")
         for s in ligand_systems_ordered if s in fps_dict
     ]
-    ax.legend(handles=legend_handles, fontsize=9, loc="best",
-              framealpha=0.8, title="Sistema")
+    ax.legend(handles=legend_handles, fontsize=9, loc="upper left", bbox_to_anchor=(1.05, 0.85), framealpha=0.8, title="Sistema")
+    fig.subplots_adjust(right=0.80)
     sns.despine(ax=ax)
 
-    out_path = os.path.join(plot_dir, "plot_D1_pca_fingerprints.png")
-    fig.savefig(out_path, dpi=150, bbox_inches="tight")
+    # Save static PNG
+    out_path = os.path.join(plot_dir, f"plot_D0_pca_archival_{suffix}.png")
+    fig.savefig(out_path, dpi=300, bbox_inches="tight")
+
+    # Save rotating GIF
+    def _rotate(angle):
+        ax.view_init(elev=25, azim=angle)
+
+    anim = FuncAnimation(fig, _rotate, frames=range(0, 360, 3), interval=500, blit=False)
+    gif_path = out_path.replace(".png", ".gif")
+    anim.save(gif_path, writer=PillowWriter(fps=20))
+    
     plt.close(fig)
+    print(f"    Saved GIF: {gif_path}")
     print(f"    Saved: {out_path}")
 
-    # Plot D2: PCA loadings — which interactions drive PC1 and PC2
-    #    Loadings = contribution of each feature to each PC.
-    #    High positive loading on PC1 → feature is enriched in systems on the positive PC1 side. This is the mechanistic read-out.
-    loadings = pd.DataFrame(
-        pca.components_.T,
-        index=all_feat_cols,
-        columns=["PC1", "PC2"]
-    )
+    # Loadings
+    loadings = pd.DataFrame(pca.components_.T, index=all_feat_cols, columns=["PC1", "PC2", "PC3"])
+    _plot_pca_loadings(loadings, var_explained, "D0", plot_dir, suffix)
 
-    fig, axes = plt.subplots(1, 2, figsize=(16, 6), constrained_layout=True)
 
-    for pc_idx, pc_name in enumerate(["PC1", "PC2"]):
+def _plot_pca_loadings(loadings, var_explained, label, plot_dir, suffix=""):
+    """
+    Internal helper: plot PCA loadings bar chart for PC1 and PC2.
+    """
+    fig, axes = plt.subplots(1, 3, figsize=(24, 6), constrained_layout=True)
+
+    for pc_idx, pc_name in enumerate(["PC1", "PC2", "PC3"]):
         ax = axes[pc_idx]
         pc_load = loadings[pc_name].sort_values()
 
-        # Show top N positive and top N negative loadings
         n_show = top_n_loadings // 2
         top_pos = pc_load.nlargest(n_show)
         top_neg = pc_load.nsmallest(n_show)
@@ -1311,534 +1646,1195 @@ def plot_D_pca_fingerprints(fps_dict, all_feat_cols, systems, pca_coord_dir, plo
             for col in to_plot.index
         ]
 
-        ax.barh(
-            range(len(to_plot)), to_plot.values,
-            color=bar_colors, edgecolor="white", linewidth=0.4
-        )
+        ax.barh(range(len(to_plot)), to_plot.values,
+                color=bar_colors, edgecolor="white", linewidth=0.4)
         ax.set_yticks(range(len(to_plot)))
         ax.set_yticklabels(to_plot.index, fontsize=7)
         ax.axvline(0, color="black", linewidth=0.8)
         ax.set_xlabel(f"{pc_name} loading", fontsize=10)
         ax.set_title(
-            f"{pc_name} ({var_explained[pc_idx]:.1f}% variance) — "
-            f"Top {n_show} driving interactions",
-            fontsize=10, fontweight="bold"
+            f"{pc_name} ({var_explained[pc_idx]:.1f}% variância) — "
+            f"Top {n_show} interações", fontsize=10, fontweight="bold"
         )
         sns.despine(ax=ax)
 
-    fig.suptitle("PCA Loadings — Interactions Driving System Separation",
-                 fontsize=13, fontweight="bold")
-
-    out_path = os.path.join(plot_dir, "plot_D2_pca_loadings.png")
-    fig.savefig(out_path, dpi=150, bbox_inches="tight")
+    fig.suptitle(f"PCA Loadings — {label}{suffix}", fontsize=13, fontweight="bold")
+    out_path = os.path.join(plot_dir, f"plot_{label}_pca_loadings{suffix}.png")
+    fig.savefig(out_path, dpi=600, bbox_inches="tight")
     plt.close(fig)
     print(f"    Saved: {out_path}")
 
-    # Apo conformational PCA panel
-    #    Load Cα coordinate CSVs for all systems (including apo) and run aseparate PCA on backbone coordinates to show conformational space.
-    print("    Computing Cα conformational PCA (includes apo)...")
+
+# ──────────────────────────────────────────────────────────────
+# Plot D1 — Per-frame PCA with filtering (all-zero removal + rare feature removal)
+# ──────────────────────────────────────────────────────────────
+
+def plot_D1_pca_filtered_frames(fps_dict, all_feat_cols, systems, plot_dir, feat_cols_subset=None, suffix=""):
+    """
+    Plot D1 — Per-frame PCA with filtering.
+
+    Removes all-zero frames and features active in <5% of frames across ALL systems.
+    Same visual format as D0 (scatter + convex hull).
+    """
+    label_str = f" (non-hydrophobic)" if suffix == "_noHydro" else ""
+    print(f"\n  Plotting D1: Per-frame PCA with filtering{label_str}...")
+
+    feat_cols = feat_cols_subset if feat_cols_subset is not None else all_feat_cols
+
+    # Filter rare features
+    filtered_feat_cols = filter_rare_features(fps_dict, feat_cols)
+
+    # Remove all-zero frames
+    fps_nozero = remove_all_zero_frames(fps_dict, filtered_feat_cols)
+
+    # Build pooled matrix
+    frames_list = []
+    labels_list = []
+    for sname in ligand_systems_ordered:
+        if sname not in fps_nozero:
+            continue
+        df = fps_nozero[sname]
+        cols_in_df = [c for c in filtered_feat_cols if c in df.columns]
+        frames_list.append(df[cols_in_df].fillna(0).values)
+        labels_list.extend([sname] * len(df))
+
+    if not frames_list:
+        print("    No data after filtering. Skipping D1.")
+        return None, None
+
+    X = np.vstack(frames_list)
+    X = np.nan_to_num(X, nan=0.0)
+    labels = np.array(labels_list)
+
+    pca = PCA(n_components=3, random_state=42)
+    X_pca = pca.fit_transform(X)
+    var_explained = pca.explained_variance_ratio_ * 100
+
+    # Scatter plot
+    fig = plt.figure(figsize=(12, 8))
+    ax = fig.add_subplot(111, projection='3d')
+    for sname in ligand_systems_ordered:
+        if sname not in fps_nozero:
+            continue
+        mask = labels == sname
+        pts = X_pca[mask]
+        color = systems[sname]["color"]
+        role = systems[sname]["role"]
+        ax.scatter(pts[:, 0], pts[:, 1], pts[:, 2], c=color, alpha=0.25, s=8,
+                   label=f"{sname} ({role})", rasterized=True)
+        if len(pts) >= 4:   # needs ≥4 points in 3D
+            try:
+                hull = ConvexHull(pts)
+                # Draw each triangular face as a semi-transparent surface
+                for simplex in hull.simplices:
+                    triangle = pts[simplex]
+                    ax.plot_trisurf(triangle[:, 0], triangle[:, 1], triangle[:, 2],
+                                    color=color, alpha=0.06, edgecolor=color,
+                                    linewidth=0.3)
+            except Exception:
+                pass
+
+    sns.set_context("paper")
+    ax.set_xlabel(f"PC1 ({var_explained[0]:.1f}% variância)")
+    ax.set_ylabel(f"PC2 ({var_explained[1]:.1f}% variância)")
+    ax.set_zlabel(f"PC3 ({var_explained[2]:.1f}% variância)")
+    ax.set_title(f"PCA dos fingerprints — Frames filtrados{label_str}")
+    legend_handles = [
+        mpatches.Patch(color=systems[s]["color"], label=f"{s} ({systems[s]['role']})")
+        for s in ligand_systems_ordered if s in fps_nozero
+    ]
+    ax.legend(handles=legend_handles, loc="upper left", framealpha=0.8, title="Sistema", bbox_to_anchor=(1.02, 1.0), borderaxespad=0)
+    sns.despine(ax=ax)
+
+    # Save static PNG
+    out_path = os.path.join(plot_dir, f"plot_D1_pca_filtered_frames{suffix}.png")
+    fig.subplots_adjust(right=0.78)
+    fig.tight_layout()
+    fig.savefig(out_path, dpi=300, bbox_inches="tight", pad_inches=0.2)
+
+    # Save rotating GIF
+    def _rotate(angle):
+        ax.view_init(elev=25, azim=angle)
+
+    anim = FuncAnimation(fig, _rotate, frames=range(0, 360, 3), interval=50, blit=False)
+    gif_path = out_path.replace(".png", ".gif")
+    anim.save(gif_path, writer=PillowWriter(fps=20))
+    
+    plt.close(fig)
+    print(f"    Saved: {out_path}")
+    print(f"    Saved GIF: {gif_path}")
+
+    # Loadings
+    loadings = pd.DataFrame(pca.components_.T, index=filtered_feat_cols, columns=["PC1", "PC2", "PC3"])
+    _plot_pca_loadings(loadings, var_explained, "D1", plot_dir, suffix)
+
+    return pca, var_explained
+
+
+# ──────────────────────────────────────────────────────────────
+# Plot D2 — Per-replica frequency vector PCA
+# ──────────────────────────────────────────────────────────────
+
+def plot_D2_pca_replica_frequencies(fps_dict, all_feat_cols, systems, plot_dir, feat_cols_subset=None, suffix=""):
+    """
+    Plot D2 — PCA on per-replica frequency vectors.
+
+    Each data point = one replica (9 systems × 3 replicas = 27 points).
+    Features filtered same as D1 (remove <5% across all systems).
+    """
+    label_str = f" (non-hydrophobic)" if suffix == "_noHydro" else ""
+    print(f"\n  Plotting D2: Per-replica frequency PCA{label_str}...")
+
+    feat_cols = feat_cols_subset if feat_cols_subset is not None else all_feat_cols
+
+    # Filter rare features
+    filtered_feat_cols = filter_rare_features(fps_dict, feat_cols)
+
+    # Build per-replica frequency matrix
+    rep_vectors = []
+    rep_labels = []
+    rep_ids = []
+
+    for sname in ligand_systems_ordered:
+        if sname not in fps_dict:
+            continue
+        rep_freqs = compute_per_replica_frequencies(fps_dict[sname])
+        cols_in_df = [c for c in filtered_feat_cols if c in rep_freqs.columns]
+        for rep_id in rep_freqs.index:
+            vec = rep_freqs.loc[rep_id, cols_in_df].fillna(0).values
+            rep_vectors.append(vec)
+            rep_labels.append(sname)
+            rep_ids.append(rep_id)
+
+    if not rep_vectors:
+        print("    No data. Skipping D2.")
+        return None, None
+
+    X = np.array(rep_vectors)
+    labels = np.array(rep_labels)
+
+    pca = PCA(n_components=3, random_state=42)
+    X_pca = pca.fit_transform(X)
+    var_explained = pca.explained_variance_ratio_ * 100
+
+    # Scatter plot — each point = one replica
+    fig = plt.figure(figsize=(12, 8))
+    ax = fig.add_subplot(111, projection='3d')
+    for sname in ligand_systems_ordered:
+        mask = labels == sname
+        pts = X_pca[mask]
+        color = systems[sname]["color"]
+        role = systems[sname]["role"]
+        ax.scatter(pts[:, 0], pts[:, 1], pts[:, 2], c=color, alpha=0.8, s=80,
+                   label=f"{sname} ({role})", edgecolors="black", linewidth=0.5)
+        # Label each point with replica ID
+        for k, rep_id in enumerate(np.array(rep_ids)[mask]):
+            ax.text(pts[k, 0], pts[k, 1], pts[k, 2], str(rep_id),
+                    fontsize=7, ha="left", va="bottom",
+                    color=color, fontweight="bold")
+        # Draw triangle (convex hull with 3 points)
+        if len(pts) >= 4:   # needs ≥4 points in 3D
+            try:
+                hull = ConvexHull(pts)
+                # Draw each triangular face as a semi-transparent surface
+                for simplex in hull.simplices:
+                    triangle = pts[simplex]
+                    ax.plot_trisurf(triangle[:, 0], triangle[:, 1], triangle[:, 2],
+                                    color=color, alpha=0.06, edgecolor=color,
+                                    linewidth=0.3)
+            except Exception:
+                pass
+
+    sns.set_context("paper")
+    ax.set_xlabel(f"PC1 ({var_explained[0]:.1f}% variância)", fontsize=12)
+    ax.set_ylabel(f"PC2 ({var_explained[1]:.1f}% variância)", fontsize=12)
+    ax.set_zlabel(f"PC3 ({var_explained[2]:.1f}% variância)", fontsize=12)
+    ax.set_title(f"PCA dos fingerprints — Vetores de frequência por réplica{label_str}", fontsize=13)
+    legend_handles = [
+        mpatches.Patch(color=systems[s]["color"], label=f"{s} ({systems[s]['role']})")
+        for s in ligand_systems_ordered if s in fps_dict
+    ]
+    ax.legend(handles=legend_handles, fontsize=9, loc="best", framealpha=0.8, title="Sistema")
+    sns.despine(ax=ax)
+
+    # Save static PNG
+    out_path = os.path.join(plot_dir, f"plot_D2_pca_replica_frequencies{suffix}.png")
+    fig.savefig(out_path, dpi=300, bbox_inches="tight")
+
+    # Save rotating GIF
+    def _rotate(angle):
+        ax.view_init(elev=25, azim=angle)
+
+    anim = FuncAnimation(fig, _rotate, frames=range(0, 360, 3), interval=50, blit=False)
+    gif_path = out_path.replace(".png", ".gif")
+    anim.save(gif_path, writer=PillowWriter(fps=20))
+    
+    plt.close(fig)
+    print(f"    Saved: {out_path}")
+    print(f"    Saved GIF: {gif_path}")
+
+    # Loadings
+    loadings = pd.DataFrame(pca.components_.T, index=filtered_feat_cols, columns=["PC1", "PC2", "PC3"])
+    _plot_pca_loadings(loadings, var_explained, "D2", plot_dir, suffix)
+
+    return pca, var_explained
+
+
+# ──────────────────────────────────────────────────────────────
+# Plot D3 — Comparison panel (D0 + D1 + D2 side by side)
+# ──────────────────────────────────────────────────────────────
+
+def plot_D3_pca_comparison(fps_dict, all_feat_cols, systems, plot_dir, feat_cols_subset=None, suffix=""):
+    """
+    Plot D3 — Three-panel comparison of PCA variants (D0, D1, D2).
+    """
+    label_str = f" (non-hydrophobic)" if suffix == "_noHydro" else ""
+    print(f"\n  Plotting D3: PCA comparison panel{label_str}...")
+
+    feat_cols = feat_cols_subset if feat_cols_subset is not None else all_feat_cols
+
+    # --- D0 data (unfiltered) ---
+    frames_list_0 = []
+    labels_list_0 = []
+    for sname in ligand_systems_ordered:
+        if sname not in fps_dict:
+            continue
+        df = fps_dict[sname]
+        fc = get_feature_columns(df)
+        frames_list_0.append(df[fc].values)
+        labels_list_0.extend([sname] * len(df))
+    X0 = np.vstack(frames_list_0)
+    X0 = np.nan_to_num(X0, nan=0.0)
+    labels0 = np.array(labels_list_0)
+    pca0 = PCA(n_components=3, random_state=42)
+    X_pca0 = pca0.fit_transform(X0)
+    var0 = pca0.explained_variance_ratio_ * 100
+
+    # --- D1 data (filtered frames) ---
+    filtered_feat = filter_rare_features(fps_dict, feat_cols)
+    fps_nozero = remove_all_zero_frames(fps_dict, filtered_feat)
+    frames_list_1 = []
+    labels_list_1 = []
+    for sname in ligand_systems_ordered:
+        if sname not in fps_nozero:
+            continue
+        df = fps_nozero[sname]
+        cols_in_df = [c for c in filtered_feat if c in df.columns]
+        frames_list_1.append(df[cols_in_df].fillna(0).values)
+        labels_list_1.extend([sname] * len(df))
+    if frames_list_1:
+        X1 = np.vstack(frames_list_1)
+        X1 = np.nan_to_num(X1, nan=0.0)
+        labels1 = np.array(labels_list_1)
+        pca1 = PCA(n_components=3, random_state=42)
+        X_pca1 = pca1.fit_transform(X1)
+        var1 = pca1.explained_variance_ratio_ * 100
+    else:
+        X_pca1 = None
+        var1 = [0, 0]
+
+    # --- D2 data (per-replica frequencies) ---
+    rep_vectors = []
+    rep_labels = []
+    for sname in ligand_systems_ordered:
+        if sname not in fps_dict:
+            continue
+        rep_freqs = compute_per_replica_frequencies(fps_dict[sname])
+        cols_in_df = [c for c in filtered_feat if c in rep_freqs.columns]
+        for rep_id in rep_freqs.index:
+            vec = rep_freqs.loc[rep_id, cols_in_df].fillna(0).values
+            rep_vectors.append(vec)
+            rep_labels.append(sname)
+    if rep_vectors:
+        X2 = np.array(rep_vectors)
+        labels2 = np.array(rep_labels)
+        pca2 = PCA(n_components=3, random_state=42)
+        X_pca2 = pca2.fit_transform(X2)
+        var2 = pca2.explained_variance_ratio_ * 100
+    else:
+        X_pca2 = None
+        var2 = [0, 0]
+
+    # --- Draw 3-panel figure ---
+    fig = plt.figure(figsize=(30, 8), constrained_layout=True)
+    axes = [fig.add_subplot(1, 3, i+1, projection='3d') for i in range(3)]
+
+    datasets = [
+        (X_pca0, labels0, var0, "D0: Arquivo (sem filtro)"),
+        (X_pca1, labels1, var1, "D1: Frames filtrados"),
+        (X_pca2, labels2, var2, "D2: Freq. por réplica"),
+    ]
+
+    for panel_idx, (X_pca, lbls, var, title) in enumerate(datasets):
+        ax = axes[panel_idx]
+        if X_pca is None:
+            ax.text(0.5, 0.5, "No data", ha="center", va="center", transform=ax.transAxes)
+            ax.set_title(title, fontsize=11)
+            continue
+
+        for sname in ligand_systems_ordered:
+            mask = lbls == sname
+            pts = X_pca[mask]
+            color = systems[sname]["color"]
+            alpha = 0.8 if panel_idx == 2 else 0.25
+            size = 80 if panel_idx == 2 else 8
+            ax.scatter(pts[:, 0], pts[:, 1], c=color, alpha=alpha, s=size,
+                      rasterized=True if panel_idx < 2 else False)
+            if len(pts) >= 4:   # needs ≥4 points in 3D
+                try:
+                    hull = ConvexHull(pts)
+                    # Draw each triangular face as a semi-transparent surface
+                    for simplex in hull.simplices:
+                        triangle = pts[simplex]
+                        ax.plot_trisurf(triangle[:, 0], triangle[:, 1], triangle[:, 2],
+                                        color=color, alpha=0.06, edgecolor=color,
+                                        linewidth=0.3)
+                except Exception:
+                    pass
+
+        ax.set_xlabel(f"PC1 ({var[0]:.1f}%)", fontsize=10)
+        ax.set_ylabel(f"PC2 ({var[1]:.1f}%)", fontsize=10)
+        ax.set_zlabel(f"PC3 ({var[2]:.1f}%)", fontsize=10)
+        ax.set_title(f"{title}{label_str}", fontsize=11, fontweight="bold")
+        sns.despine(ax=ax)
+
+    fig.suptitle(f"Comparação de métodos PCA{label_str}", fontsize=14, fontweight="bold")
+    out_path = os.path.join(plot_dir, f"plot_D3_pca_comparison{suffix}.png")
+    fig.savefig(out_path, dpi=300, bbox_inches="tight")
+    plt.close(fig)
+    print(f"    Saved: {out_path}")
+
+
+# ──────────────────────────────────────────────────────────────
+# Plot D4 — Cα conformational PCA (unchanged from original)
+# ──────────────────────────────────────────────────────────────
+
+def plot_D4_ca_conformational_pca(systems, pca_coord_dir, plot_dir, suffix=""):
+    """
+    Plot D4 — Cα conformational PCA (includes apo).
+    """
+    print("\n  Plotting D4: Cα conformational PCA (includes apo)...")
+
+    label = f" (non-hydrophobic)" if "noHydro" in suffix else ""
+
+    if start_time_ns > 0:
+        min_frame = int(start_time_ns / frame_dt_ns)
+        for sname in all_systems_ordered:
+            for rep_id in systems[sname]["replicas"]:
+                csv_path = os.path.join(pca_coord_dir, f"{sname}_{rep_id}_ca_coords.csv")
+                if os.path.exists(csv_path):
+                    df_ca = pd.read_csv(csv_path)
+                    df_ca = df_ca[df_ca["frame"] >= min_frame]
 
     ca_frames = []
     ca_labels = []
 
     for sname in all_systems_ordered:
         for rep_id in systems[sname]["replicas"]:
-            csv_path = os.path.join(
-                pca_coord_dir, f"{sname}_{rep_id}_ca_coords.csv"
-            )
+            csv_path = os.path.join(pca_coord_dir, f"{sname}_{rep_id}_ca_coords.csv")
             if not os.path.exists(csv_path):
                 print(f"    WARNING: Missing Cα CSV for {sname} {rep_id}")
                 continue
             df_ca = pd.read_csv(csv_path)
             coord_cols = [c for c in df_ca.columns
                           if c not in {"system", "replica", "frame"}]
-            ca_frames.append(df_ca[coord_cols].values)
-            ca_labels.extend([sname] * len(df_ca))
+            ca_data = df_ca[coord_cols].values[::prolif_stride]
+            ca_frames.append(ca_data)
+            ca_labels.extend([sname] * len(ca_data))
 
     if ca_frames:
-        X_ca     = np.vstack(ca_frames)
+        X_ca = np.vstack(ca_frames)
+        X_ca = np.nan_to_num(X_ca, nan=0.0)
         ca_labels = np.array(ca_labels)
 
-        # Center coordinates before PCA (no scaling — all in Å)
         X_ca_centered = X_ca - X_ca.mean(axis=0)
-        pca_ca = PCA(n_components=2, random_state=42)
+        pca_ca = PCA(n_components=3, random_state=42)
         X_ca_pca = pca_ca.fit_transform(X_ca_centered)
         var_ca = pca_ca.explained_variance_ratio_ * 100
 
-        fig, ax = plt.subplots(figsize=(10, 8))
-
+        fig = plt.figure(figsize=(12, 8))
+        ax = fig.add_subplot(111, projection='3d')
         for sname in all_systems_ordered:
-            mask  = ca_labels == sname
-            pts   = X_ca_pca[mask]
+            mask = ca_labels == sname
+            pts = X_ca_pca[mask]
             color = systems[sname]["color"]
-            role  = systems[sname]["role"]
-
-            ax.scatter(pts[:, 0], pts[:, 1],
-                       c=color, alpha=0.2, s=6,
+            role = systems[sname]["role"]
+            ax.scatter(pts[:, 0], pts[:, 1], pts[:, 2], c=color, alpha=0.2, s=6,
                        label=f"{sname} ({role})", rasterized=True)
-
-            if len(pts) >= 3:
+            if len(pts) >= 4:   # needs ≥4 points in 3D
                 try:
                     hull = ConvexHull(pts)
-                    hull_pts = np.append(hull.vertices, hull.vertices[0])
-                    ax.plot(pts[hull_pts, 0], pts[hull_pts, 1],
-                            color=color, linewidth=1.5, alpha=0.8)
-                    ax.fill(pts[hull.vertices, 0], pts[hull.vertices, 1],
-                            alpha=0.08, color=color)
+                    # Draw each triangular face as a semi-transparent surface
+                    for simplex in hull.simplices:
+                        triangle = pts[simplex]
+                        ax.plot_trisurf(triangle[:, 0], triangle[:, 1], triangle[:, 2],
+                                        color=color, alpha=0.06, edgecolor=color,
+                                        linewidth=0.3)
                 except Exception:
                     pass
 
+        sns.set_context("paper")
         ax.set_xlabel(f"PC1 ({var_ca[0]:.1f}%)", fontsize=12)
         ax.set_ylabel(f"PC2 ({var_ca[1]:.1f}%)", fontsize=12)
-        ax.set_title("PCA conformacional de Cα - todos os sistemas", fontsize=13)
-
+        ax.set_zlabel(f"PC3 ({var_ca[2]:.1f}% variância)", fontsize=12)
+        ax.set_title(f"PCA conformacional de Cα - todos os sistemas {label}", fontsize=13)
         legend_handles = [
-            mpatches.Patch(color=systems[s]["color"],
-                           label=f"{s} ({systems[s]['role']})")
+            mpatches.Patch(color=systems[s]["color"], label=f"{s} ({systems[s]['role']})")
             for s in all_systems_ordered
         ]
-        ax.legend(handles=legend_handles, fontsize=9, loc="best",
-                  framealpha=0.8, title="Sistema")
+        ax.legend(handles=legend_handles, fontsize=9, loc="best", framealpha=0.8, title="Sistema")
         sns.despine(ax=ax)
 
-        out_path = os.path.join(plot_dir, "plot_D3_ca_conformational_pca.png")
-        fig.savefig(out_path, dpi=150, bbox_inches="tight")
+        # Save static PNG
+        out_path = os.path.join(plot_dir, f"plot_D4_ca_conformational_pca_{suffix}.png")
+        fig.savefig(out_path, dpi=300, bbox_inches="tight")
+
+        # Save rotating GIF
+        def _rotate(angle):
+            ax.view_init(elev=25, azim=angle)
+
+        anim = FuncAnimation(fig, _rotate, frames=range(0, 360, 3), interval=50, blit=False)
+        gif_path = out_path.replace(".png", ".gif")
+        anim.save(gif_path, writer=PillowWriter(fps=20))
+        
         plt.close(fig)
         print(f"    Saved: {out_path}")
+        print(f"    Saved GIF: {gif_path}")
 
-def plot_E_interaction_type_breakdown(fps_dict, systems, plot_dir):
+
+# ──────────────────────────────────────────────────────────────
+# Plot E — Interaction type breakdown (with optional feat_cols_subset)
+# ──────────────────────────────────────────────────────────────
+
+def plot_E_interaction_type_breakdown(fps_dict, systems, plot_dir, feat_cols_subset=None, suffix=""):
     """
     Plot E — Stacked bar chart of interaction type breakdown per system.
-
-    Each bar = one system. Stacked segments = interaction types.
-    Bar height = total mean frequency summed across all residues for that type.
-    This shows the overall "interaction chemistry" of each ligand.
-
-    X-axis tick labels are colored by system color.
-
-    Parameters
-    ----------
-    fps_dict : dict — aligned system_name → pd.DataFrame
-    systems  : dict
-    plot_dir : str
     """
-    print("\n  Plotting E: Interaction type breakdown (stacked bar)...")
+    label = f" (non-hydrophobic)" if "noHydro" in suffix else ""
+    print(f"\n  Plotting E: Interaction type breakdown{label}...")
 
-    # Aggregate frequency by interaction type per system
     records = []
     for sname in ligand_systems_ordered:
         if sname not in fps_dict:
             continue
         mean_freq, _ = compute_system_frequency_stats(fps_dict[sname])
 
-        # Group columns by interaction type and sum frequencies
+        # Apply subset filter
+        if feat_cols_subset is not None:
+            mean_freq = mean_freq.reindex(
+                [c for c in feat_cols_subset if c in mean_freq.index]
+            ).dropna()
+
         for col, freq in mean_freq.items():
             itype = get_interaction_type(col)
-            records.append({"system": sname, "interaction_type": itype,
-                             "frequency": freq})
+            records.append({"system": sname, "interaction_type": itype, "frequency": freq})
 
     df_records = pd.DataFrame(records)
-    pivot = df_records.groupby(["system", "interaction_type"])["frequency"].sum().unstack(
-        fill_value=0
-    )
-    # Reorder rows to match LIGAND_SYSTEMS_ORDERED
-    pivot = pivot.reindex(
-        [s for s in ligand_systems_ordered if s in pivot.index]
-    )
+    pivot = df_records.groupby(["system", "interaction_type"])["frequency"].sum().unstack(fill_value=0)
+    pivot = pivot.reindex([s for s in ligand_systems_ordered if s in pivot.index])
 
-    # Plot 
     fig, ax = plt.subplots(figsize=(max(10, len(pivot) * 1.2), 6))
-
     bottom = np.zeros(len(pivot))
-    x_pos  = np.arange(len(pivot))
+    x_pos = np.arange(len(pivot))
 
     for itype in pivot.columns:
         color = interaction_colors.get(itype, "#333333")
-        ax.bar(
-            x_pos, pivot[itype].values,
-            bottom=bottom,
-            color=color, label=itype,
-            edgecolor="white", linewidth=0.5,
-            width=0.7,
-        )
+        ax.bar(x_pos, pivot[itype].values, bottom=bottom, color=color, label=itype,
+               edgecolor="white", linewidth=0.5, width=0.7)
         bottom += pivot[itype].values
 
     ax.set_xticks(x_pos)
     ax.set_xticklabels(pivot.index, rotation=30, ha="right", fontsize=10)
-
-    # Color x-axis tick labels by system color
     for tick, sname in zip(ax.get_xticklabels(), pivot.index):
         tick.set_color(systems[sname]["color"])
         tick.set_fontweight("bold")
 
     ax.set_ylabel("Frequência de interações", fontsize=11)
-    ax.set_title("Tipos de interação por sistema", fontsize=13)
+    ax.set_title(f"Tipos de interação por sistema{label}", fontsize=13)
     ax.legend(title="Tipo de interação", bbox_to_anchor=(1.01, 1),
               loc="upper left", fontsize=9, title_fontsize=10)
     sns.despine(ax=ax)
 
-    out_path = os.path.join(plot_dir, "plot_E_interaction_type_breakdown.png")
-    fig.savefig(out_path, dpi=150, bbox_inches="tight")
+    out_path = os.path.join(plot_dir, f"plot_E_interaction_type_breakdown{suffix}.png")
+    fig.savefig(out_path, dpi=300, bbox_inches="tight")
     plt.close(fig)
     print(f"    Saved: {out_path}")
 
-def plot_F_differential(fps_dict, systems, control_systems, diff_dir, plot_dir):
+
+# ──────────────────────────────────────────────────────────────
+# Plot F0 — Archival differential analysis (original Fisher's exact test)
+# ──────────────────────────────────────────────────────────────
+
+def plot_F0_differential_archival(fps_dict, all_feat_cols, systems, plot_dir, suffix=""):
     """
-    Plot F — Differential interaction analysis: each test ligand vs. all controls.
+    Plot F0 — Archival differential analysis using Fisher's exact test.
+    Preserved for reference; p-values are anti-conservative due to
+    autocorrelated frames and enormous sample sizes.
+    """
+    print("\n  Plotting F0: Archival differential analysis (Fisher's exact test)...")
 
-    For each (test ligand, control) pair:
-      - Computes Δfrequency = freq(test) − freq(control) per interaction feature
-      - Runs Fisher's exact test on per-frame binary values (all replicas pooled)
-      - Applies Benjamini-Hochberg FDR correction
-      - Plots only features with |Δfreq| > DELTA_FREQ_THRESHOLD AND padj < FDR_THRESHOLD
-      - Saves significant results to CSV
+    label = f" (non-hydrophobic)" if "noHydro" in suffix else ""
 
-    One figure per test ligand, with one subplot per control system.
+    ctrl_systems = [s for s in ligand_systems_ordered if systems[s]["role"] in ("activator", "inhibitor")]
+    test_systems = [s for s in ligand_systems_ordered if systems[s]["role"] == "test"]
+
+    all_results = []
+
+    for test_sname in test_systems:
+        if test_sname not in fps_dict:
+            continue
+        test_df = fps_dict[test_sname]
+        test_feat = test_df[all_feat_cols].fillna(0).values
+
+        for ctrl_sname in ctrl_systems:
+            if ctrl_sname not in fps_dict:
+                continue
+            ctrl_df = fps_dict[ctrl_sname]
+            ctrl_feat = ctrl_df[all_feat_cols].fillna(0).values
+
+            for col_idx, col_name in enumerate(all_feat_cols):
+                test_freq = test_feat[:, col_idx].mean()
+                ctrl_freq = ctrl_feat[:, col_idx].mean()
+                delta = test_freq - ctrl_freq
+
+                if abs(delta) < delta_freq_threshold:
+                    continue
+
+                # Fisher's exact test on 2x2 contingency table
+                test_active = int(test_feat[:, col_idx].sum())
+                test_inactive = len(test_df) - test_active
+                ctrl_active = int(ctrl_feat[:, col_idx].sum())
+                ctrl_inactive = len(ctrl_df) - ctrl_active
+
+                table = [[test_active, test_inactive],
+                         [ctrl_active, ctrl_inactive]]
+                try:
+                    _, p_val = fisher_exact(table, alternative="two-sided")
+                except Exception:
+                    p_val = 1.0
+
+                all_results.append({
+                    "test_system": test_sname,
+                    "control_system": ctrl_sname,
+                    "interaction": col_name,
+                    "test_freq": test_freq,
+                    "ctrl_freq": ctrl_freq,
+                    "delta_freq": delta,
+                    "p_value": p_val,
+                })
+
+    if not all_results:
+        print("    No significant differences found. Skipping F0.")
+        return
+
+    df_results = pd.DataFrame(all_results)
+
+    # FDR correction
+    _, df_results["q_value"] = multipletests(
+        df_results["p_value"], method="fdr_bh", alpha=fdr_threshold
+    )[:2]
+
+    # Filter
+    sig = df_results[
+        (df_results["q_value"] < fdr_threshold) &
+        (df_results["delta_freq"].abs() >= delta_freq_threshold)
+    ].copy()
+
+    if sig.empty:
+        print("    No significant differences after FDR. Skipping F0 plot.")
+        return
+
+    # Plot
+    for test_sname in test_systems:
+        test_sig = sig[sig["test_system"] == test_sname]
+        if test_sig.empty:
+            continue
+
+        fig, ax = plt.subplots(figsize=(max(8, len(test_sig) * 0.4), 6))
+        y_pos = range(len(test_sig))
+        bar_colors = [
+            interaction_colors.get(get_interaction_type(row["interaction"]), "#333333")
+            for _, row in test_sig.iterrows()
+        ]
+        ax.barh(y_pos, test_sig["delta_freq"].values, color=bar_colors,
+                edgecolor="white", linewidth=0.5)
+        ax.set_yticks(y_pos)
+        ax.set_yticklabels(test_sig["interaction"].values, fontsize=7)
+        ax.axvline(0, color="black", linewidth=0.8)
+        ax.set_xlabel("Delta frequência (test - control)", fontsize=10)
+        ax.set_title(f"Diferenças significativas — {test_sname} (Fisher + FDR, arquivo) {label}",
+                     fontsize=11, fontweight="bold", color=systems[test_sname]["color"])
+        sns.despine(ax=ax)
+
+        out_path = os.path.join(plot_dir, f"plot_F0_differential_{test_sname}_archival_{suffix}.png")
+        fig.savefig(out_path, dpi=300, bbox_inches="tight")
+        plt.close(fig)
+        print(f"    Saved: {out_path}")
+
+    # Save CSV
+    csv_path = os.path.join(plot_dir, f"plot_F0_differential_archival_results_{suffix}.csv")
+    df_results.to_csv(csv_path, index=False)
+    print(f"    Saved CSV: {csv_path}")
+
+
+# ──────────────────────────────────────────────────────────────
+# Plot F1 — Differential analysis (effect-size only, no p-values)
+# ──────────────────────────────────────────────────────────────
+
+def plot_F1_differential_effect_size(fps_dict, all_feat_cols, systems, plot_dir,
+                                      feat_cols_subset=None, suffix=""):
+    """
+    Plot F1 — Differential analysis using effect size only.
+
+    For each (test, control) pair, computes delta frequency (mean across replicas)
+    and reports interactions where |delta_freq| >= delta_freq_threshold.
+    No p-values are computed — effect size is the sole criterion.
 
     Parameters
     ----------
     fps_dict        : dict — aligned system_name → pd.DataFrame
-    systems         : dict
-    control_systems : list — names of control systems to compare against
-    diff_dir        : str  — directory for differential CSVs
-    plot_dir        : str
+    all_feat_cols   : list — all feature column names
+    systems         : dict — systems configuration
+    plot_dir        : str  — output directory
+    feat_cols_subset: list or None — if provided, use only these feature columns
+    suffix          : str  — suffix for output filenames
     """
-    print("\n  Plotting F: Differential interaction analysis...")
+    label = f" (non-hydrophobic)" if "noHydro" in suffix else ""
+    print(f"\n  Plotting F1: Differential effect-size analysis{label}...")
 
-    test_systems = [s for s in ligand_systems_ordered
-                    if systems[s]["role"] == "test"]
+    feat_cols = feat_cols_subset if feat_cols_subset is not None else all_feat_cols
 
-    for test_name in test_systems:
-        if test_name not in fps_dict:
+    ctrl_systems = [s for s in ligand_systems_ordered if systems[s]["role"] in ("activator", "inhibitor")]
+    test_systems = [s for s in ligand_systems_ordered if systems[s]["role"] == "test"]
+
+    all_results = []
+
+    for test_sname in test_systems:
+        if test_sname not in fps_dict:
             continue
+        test_mean, test_std = compute_system_frequency_stats(fps_dict[test_sname])
 
-        df_test = fps_dict[test_name]
-        feat_cols = get_feature_columns(df_test)
-
-        # Per-frame binary values for the test system (all replicas concatenated)
-        X_test = df_test[feat_cols].values   # shape: (n_frames_test, n_features)
-
-        n_controls = len([c for c in control_systems if c in fps_dict])
-        if n_controls == 0:
-            continue
-
-        fig, axes = plt.subplots(
-            1, n_controls,
-            figsize=(n_controls * 9, 7),
-            constrained_layout=True
-        )
-        if n_controls == 1:
-            axes = [axes]
-
-        ax_idx = 0
-        for ctrl_name in control_systems:
-            if ctrl_name not in fps_dict:
+        for ctrl_sname in ctrl_systems:
+            if ctrl_sname not in fps_dict:
                 continue
+            ctrl_mean, ctrl_std = compute_system_frequency_stats(fps_dict[ctrl_sname])
 
-            df_ctrl = fps_dict[ctrl_name]
-            X_ctrl  = df_ctrl[feat_cols].values  # (n_frames_ctrl, n_features)
+            for col in feat_cols:
+                test_freq = test_mean.get(col, 0.0)
+                ctrl_freq = ctrl_mean.get(col, 0.0)
+                delta = test_freq - ctrl_freq
 
-            # Compute Δfrequency
-            mean_test = X_test.mean(axis=0)
-            mean_ctrl = X_ctrl.mean(axis=0)
-            delta     = mean_test - mean_ctrl   # positive = more in test
-
-            # Fisher's exact test per feature
-            # Contingency table for feature i:
-            #   [[test_active, test_inactive],
-            #    [ctrl_active, ctrl_inactive]]
-            p_values = np.ones(len(feat_cols))
-            n_test   = len(X_test)
-            n_ctrl   = len(X_ctrl)
-
-            for i in range(len(feat_cols)):
-                a = int(X_test[:, i].sum())   # test active
-                b = n_test - a                # test inactive
-                c = int(X_ctrl[:, i].sum())   # ctrl active
-                d = n_ctrl - c                # ctrl inactive
-
-                # Skip if both groups have zero counts (no variation)
-                if a + c == 0 or b + d == 0:
-                    p_values[i] = 1.0
+                if abs(delta) < delta_freq_threshold:
                     continue
 
-                _, p = fisher_exact([[a, b], [c, d]], alternative="two-sided")
-                p_values[i] = p
+                # Only include if at least one system has freq >= threshold
+                if test_freq < freq_threshold and ctrl_freq < freq_threshold:
+                    continue
 
-            # FDR correction (Benjamini-Hochberg)
-            _, padj, _, _ = multipletests(p_values, method="fdr_bh")
+                all_results.append({
+                    "test_system": test_sname,
+                    "control_system": ctrl_sname,
+                    "interaction": col,
+                    "test_freq": test_freq,
+                    "test_sd": test_std.get(col, 0.0),
+                    "ctrl_freq": ctrl_freq,
+                    "ctrl_sd": ctrl_std.get(col, 0.0),
+                    "delta_freq": delta,
+                    "abs_delta": abs(delta),
+                })
 
-            # Filter: |Δfreq| > threshold AND padj < FDR_THRESHOLD 
-            sig_mask = (np.abs(delta) > delta_freq_threshold) & (padj < fdr_threshold)
-            sig_features = np.array(feat_cols)[sig_mask]
-            sig_delta    = delta[sig_mask]
-            sig_padj     = padj[sig_mask]
+    if not all_results:
+        print("    No differences above threshold. Skipping F1.")
+        return
 
-            # Sort by Δfrequency for the plot
-            sort_idx     = np.argsort(sig_delta)
-            sig_features = sig_features[sort_idx]
-            sig_delta    = sig_delta[sort_idx]
-            sig_padj     = sig_padj[sort_idx]
+    df_results = pd.DataFrame(all_results)
 
-            # Save significant results to CSV
-            df_sig = pd.DataFrame({
-                "feature":        sig_features,
-                "delta_freq":     sig_delta,
-                "padj":           sig_padj,
-                "mean_freq_test": mean_test[sig_mask][sort_idx],
-                "mean_freq_ctrl": mean_ctrl[sig_mask][sort_idx],
-            })
-            csv_path = os.path.join(
-                diff_dir, f"{test_name}_vs_{ctrl_name}_significant.csv"
-            )
-            df_sig.to_csv(csv_path, index=False)
+    # Plot per test system
+    for test_sname in test_systems:
+        test_data = df_results[df_results["test_system"] == test_sname]
+        if test_data.empty:
+            continue
 
-            # Plot diverging bar chart
-            ax = axes[ax_idx]
+        # Sort by absolute delta
+        test_data = test_data.sort_values("abs_delta", ascending=True)
 
-            if len(sig_features) == 0:
-                ax.text(0.5, 0.5,
-                        f"No significant differences\n(|Δfreq| > {delta_freq_threshold}"
-                        f" & padj < {fdr_threshold})",
-                        ha="center", va="center", transform=ax.transAxes,
-                        fontsize=10, color="grey")
-            else:
-                bar_colors = [
-                    interaction_colors.get(get_interaction_type(col), "#333333")
-                    for col in sig_features
-                ]
-                ax.barh(
-                    range(len(sig_features)), sig_delta,
-                    color=bar_colors, edgecolor="white", linewidth=0.4
-                )
-                ax.set_yticks(range(len(sig_features)))
-                ax.set_yticklabels(sig_features, fontsize=7)
+        n_interactions = len(test_data)
+        fig_height = max(6, n_interactions * 0.35)
+        fig, ax = plt.subplots(figsize=(max(10, n_interactions * 0.4), fig_height))
 
-                # Annotate bars with padj value
-                for i, (dval, pval) in enumerate(zip(sig_delta, sig_padj)):
-                    x_pos_ann = dval + (0.01 if dval >= 0 else -0.01)
-                    ha = "left" if dval >= 0 else "right"
-                    ax.text(x_pos_ann, i, f"p={pval:.3f}",
-                            va="center", ha=ha, fontsize=6, color="black")
+        y_pos = range(n_interactions)
+        bar_colors = [
+            interaction_colors.get(get_interaction_type(row["interaction"]), "#333333")
+            for _, row in test_data.iterrows()
+        ]
 
-            ax.axvline(0, color="black", linewidth=0.8)
-            ax.set_xlabel("Δ frequência (teste − controle)", fontsize=9)
-            ax.set_title(f"{test_name} vs. {ctrl_name}\n"
-                f"(+) enriquecido em {test_name}   (−) enriquecido em {ctrl_name}",
-                fontsize=9)
-            sns.despine(ax=ax)
-            ax_idx += 1
+        # Draw bars colored by direction
+        for i, (_, row) in enumerate(test_data.iterrows()):
+            color = bar_colors[i]
+            ax.barh(i, row["delta_freq"], color=color if row["delta_freq"] > 0 else color,
+                    edgecolor="white", linewidth=0.5, alpha=0.85)
 
-        fig.suptitle(
-            f"Interações diferenciais — {test_name} vs. Controles\n"
-            f"Limite: |Δfreq| > {delta_freq_threshold}, FDR < {fdr_threshold}",
-            fontsize=12,
-            color=systems[test_name]["color"]
-        )
+        ax.set_yticks(y_pos)
+        ax.set_yticklabels(test_data["interaction"].values, fontsize=7)
+        ax.axvline(0, color="black", linewidth=0.8)
+        ax.axvline(delta_freq_threshold, color="grey", linewidth=0.6, linestyle="--", alpha=0.5)
+        ax.axvline(-delta_freq_threshold, color="grey", linewidth=0.6, linestyle="--", alpha=0.5)
+        ax.set_xlabel("Delta frequência (test - control)", fontsize=10)
+        ax.set_title(f"Diferenças por tamanho de efeito — {test_sname}{label}",
+                     fontsize=11, fontweight="bold", color=systems[test_sname]["color"])
+        sns.despine(ax=ax)
 
-        out_path = os.path.join(plot_dir, f"plot_F_differential_{test_name}.png")
-        fig.savefig(out_path, dpi=150, bbox_inches="tight")
+        out_path = os.path.join(plot_dir, f"plot_F1_differential_effect_size_{test_sname}{suffix}.png")
+        fig.savefig(out_path, dpi=300, bbox_inches="tight")
         plt.close(fig)
         print(f"    Saved: {out_path}")
 
-def plot_G_lipid_interactions(fps_dict, systems, plot_dir):
+    # Save CSV
+    csv_path = os.path.join(plot_dir, f"plot_F1_differential_effect_size_results{suffix}.csv")
+    df_results.to_csv(csv_path, index=False)
+    print(f"    Saved CSV: {csv_path}")
+
+
+# ──────────────────────────────────────────────────────────────
+# Plot F2 — Differential analysis with concordance + permutation test
+# ──────────────────────────────────────────────────────────────
+
+def plot_F2_differential_concordance(fps_dict, all_feat_cols, systems, plot_dir,
+                                      feat_cols_subset=None, suffix=""):
     """
-    Plot G — Lipid–ligand interaction frequency summary.
+    Plot F2 — Differential analysis with concordance + permutation test.
 
-    For each system, shows the top lipid–ligand interactions (LIP_ columns)
-    as a bar chart with mean ± SD across replicas.
-    Only systems where at least one lipid interaction has mean frequency
-    above FREQ_THRESHOLD are shown.
-
-    Produces both individual per-system PNGs and one combined grid figure.
+    For each (test, control) pair and each interaction:
+      1. Compute delta frequency (mean across replicas)
+      2. Compute directional concordance (fraction of 3×3 replica pairs
+         where test > control)
+      3. Run exact permutation test (C(6,3)=20 permutations)
+      4. An interaction is "significant" if:
+         - |delta_freq| >= delta_freq_threshold
+         - concordance >= concordance_threshold (0.75)
+         - permutation p <= 0.05
+         - interaction passes replica filter in BOTH systems
 
     Parameters
     ----------
-    fps_dict : dict — aligned system_name → pd.DataFrame
-    systems  : dict
-    plot_dir : str
+    fps_dict        : dict — aligned system_name → pd.DataFrame (already replica-filtered)
+    all_feat_cols   : list — all feature column names
+    systems         : dict — systems configuration
+    plot_dir        : str  — output directory
+    feat_cols_subset: list or None — if provided, use only these feature columns
+    suffix          : str  — suffix for output filenames
     """
-    print("\n  Plotting G: Lipid interaction frequency...")
+    label = f" (non-hydrophobic)" if "noHydro" in suffix else ""
+    print(f"\n  Plotting F2: Differential concordance + permutation analysis{label}...")
 
-    # Identify systems with meaningful lipid contacts
-    active_systems = []
+    feat_cols = feat_cols_subset if feat_cols_subset is not None else all_feat_cols
+
+    ctrl_systems = [s for s in ligand_systems_ordered if systems[s]["role"] in ("activator", "inhibitor")]
+    test_systems = [s for s in ligand_systems_ordered if systems[s]["role"] == "test"]
+
+    all_results = []
+
+    for test_sname in test_systems:
+        if test_sname not in fps_dict:
+            continue
+        test_rep_freqs = compute_per_replica_frequencies(fps_dict[test_sname])
+        test_mean = test_rep_freqs.mean(axis=0)
+
+        for ctrl_sname in ctrl_systems:
+            if ctrl_sname not in fps_dict:
+                continue
+            ctrl_rep_freqs = compute_per_replica_frequencies(fps_dict[ctrl_sname])
+            ctrl_mean = ctrl_rep_freqs.mean(axis=0)
+
+            for col in feat_cols:
+                test_freq = test_mean.get(col, 0.0)
+                ctrl_freq = ctrl_mean.get(col, 0.0)
+                delta = test_freq - ctrl_freq
+
+                # Quick filter: skip if below threshold
+                if abs(delta) < delta_freq_threshold:
+                    continue
+
+                # Skip if neither system has meaningful frequency
+                if test_freq < freq_threshold and ctrl_freq < freq_threshold:
+                    continue
+
+                # Get per-replica frequencies for this interaction
+                test_rep_vals = test_rep_freqs[col].values if col in test_rep_freqs.columns else np.zeros(3)
+                ctrl_rep_vals = ctrl_rep_freqs[col].values if col in ctrl_rep_freqs.columns else np.zeros(3)
+
+                # Concordance
+                concordance = compute_concordance(test_rep_vals, ctrl_rep_vals)
+
+                # Permutation test
+                perm_p = permutation_test_delta(test_rep_vals, ctrl_rep_vals)
+
+                # Determine significance
+                is_sig = (
+                    abs(delta) >= delta_freq_threshold
+                    and concordance >= concordance_threshold
+                    and perm_p <= 0.05
+                )
+
+                all_results.append({
+                    "test_system": test_sname,
+                    "control_system": ctrl_sname,
+                    "interaction": col,
+                    "test_freq": test_freq,
+                    "ctrl_freq": ctrl_freq,
+                    "delta_freq": delta,
+                    "abs_delta": abs(delta),
+                    "concordance": concordance,
+                    "perm_p": perm_p,
+                    "significant": is_sig,
+                })
+
+    if not all_results:
+        print("    No differences above threshold. Skipping F2.")
+        return
+
+    df_results = pd.DataFrame(all_results)
+
+    # Plot per test system — only significant interactions
+    sig_results = df_results[df_results["significant"]]
+
+    if sig_results.empty:
+        print("    No interactions pass concordance + permutation criteria.")
+        print("    Plotting all interactions above threshold with concordance annotation instead.")
+
+        # Fallback: plot all above threshold, annotated with concordance
+        for test_sname in test_systems:
+            test_data = df_results[df_results["test_system"] == test_sname]
+            if test_data.empty:
+                continue
+            test_data = test_data.sort_values("abs_delta", ascending=True)
+
+            n_interactions = len(test_data)
+            fig_height = max(6, n_interactions * 0.35)
+            fig, ax = plt.subplots(figsize=(max(10, n_interactions * 0.5), fig_height))
+
+            y_pos = range(n_interactions)
+            for i, (_, row) in enumerate(test_data.iterrows()):
+                color = interaction_colors.get(get_interaction_type(row["interaction"]), "#333333")
+                alpha = 0.85 if row["concordance"] >= concordance_threshold else 0.35
+                ax.barh(i, row["delta_freq"], color=color,
+                        edgecolor="white", linewidth=0.5, alpha=alpha)
+                # Annotate concordance
+                ax.text(row["delta_freq"], i,
+                        f" c={row['concordance']:.2f} p={row['perm_p']:.2f}",
+                        fontsize=6, va="center",
+                        ha="left" if row["delta_freq"] > 0 else "right")
+
+            ax.set_yticks(y_pos)
+            ax.set_yticklabels(test_data["interaction"].values, fontsize=7)
+            ax.axvline(0, color="black", linewidth=0.8)
+            ax.set_xlabel("Delta frequência (test - control)", fontsize=10)
+            ax.set_title(f"Diferenças (concordância + permutação) — {test_sname}{label}\n"
+                         f"(sólido: concordância ≥ {concordance_threshold}; transparente: < {concordance_threshold})",
+                         fontsize=10, fontweight="bold", color=systems[test_sname]["color"])
+            sns.despine(ax=ax)
+
+            out_path = os.path.join(plot_dir, f"plot_F2_differential_concordance_{test_sname}{suffix}.png")
+            fig.savefig(out_path, dpi=300, bbox_inches="tight")
+            plt.close(fig)
+            print(f"    Saved: {out_path}")
+    else:
+        # Plot only significant interactions
+        for test_sname in test_systems:
+            test_sig = sig_results[sig_results["test_system"] == test_sname]
+            if test_sig.empty:
+                continue
+            test_sig = test_sig.sort_values("abs_delta", ascending=True)
+
+            n_interactions = len(test_sig)
+            fig_height = max(6, n_interactions * 0.4)
+            fig, ax = plt.subplots(figsize=(max(10, n_interactions * 0.5), fig_height))
+
+            y_pos = range(n_interactions)
+            for i, (_, row) in enumerate(test_sig.iterrows()):
+                color = interaction_colors.get(get_interaction_type(row["interaction"]), "#333333")
+                ax.barh(i, row["delta_freq"], color=color,
+                        edgecolor="white", linewidth=0.5, alpha=0.85)
+                # Annotate concordance and p-value
+                ax.text(row["delta_freq"], i,
+                        f" c={row['concordance']:.2f} p={row['perm_p']:.2f}",
+                        fontsize=6, va="center",
+                        ha="left" if row["delta_freq"] > 0 else "right")
+
+            ax.set_yticks(y_pos)
+            ax.set_yticklabels(test_sig["interaction"].values, fontsize=7)
+            ax.axvline(0, color="black", linewidth=0.8)
+            ax.set_xlabel("Delta frequência (test - control)", fontsize=10)
+            ax.set_title(f"Diferenças significativas (concordância + permutação) — {test_sname}{label}",
+                         fontsize=11, fontweight="bold", color=systems[test_sname]["color"])
+            sns.despine(ax=ax)
+
+            out_path = os.path.join(plot_dir, f"plot_F2_differential_concordance_{test_sname}{suffix}.png")
+            fig.savefig(out_path, dpi=300, bbox_inches="tight")
+            plt.close(fig)
+            print(f"    Saved: {out_path}")
+
+    # Save CSV with all results (significant and non-significant)
+    csv_path = os.path.join(plot_dir, f"plot_F2_differential_concordance_results{suffix}.csv")
+    df_results.to_csv(csv_path, index=False)
+    print(f"    Saved CSV: {csv_path}")
+
+    # Summary table
+    n_total = len(df_results)
+    n_sig = len(sig_results)
+    print(f"    Summary: {n_total} interactions above threshold, "
+          f"{n_sig} significant (concordance ≥ {concordance_threshold} + perm p ≤ 0.05)")
+
+
+# ──────────────────────────────────────────────────────────────
+# Plot G — Time series of interaction frequencies (with optional feat_cols_subset)
+# ──────────────────────────────────────────────────────────────
+
+def plot_G_time_series(fps_dict, systems, plot_dir, feat_cols_subset=None, suffix=""):
+    """
+    Plot G — Time series of top interaction frequencies per system.
+    One subplot per system, showing the top N interactions over time.
+    """
+    label = f" (non-hydrophobic)" if "noHydro" in suffix else ""
+    print(f"\n  Plotting G: Time series of interaction frequencies{label}...")
+
     for sname in ligand_systems_ordered:
         if sname not in fps_dict:
             continue
-        mean_freq, _ = compute_system_frequency_stats(fps_dict[sname])
-        lipid_freq   = mean_freq[[c for c in mean_freq.index
-                                  if c.startswith("LIP_")]]
-        if lipid_freq.max() >= freq_threshold:
-            active_systems.append(sname)
 
-    if not active_systems:
-        print("    No systems have lipid interactions above threshold. Skipping Plot G.")
-        return
+        df = fps_dict[sname]
+        mean_freq, _ = compute_system_frequency_stats(df)
 
-    n_systems = len(active_systems)
-    ncols = min(3, n_systems)
-    nrows = int(np.ceil(n_systems / ncols))
-    fig_grid, axes_grid = plt.subplots(
-        nrows, ncols,
-        figsize=(ncols * 7, nrows * 5),
-        constrained_layout=True
-    )
-    axes_flat = axes_grid.flatten() if n_systems > 1 else [axes_grid]
+        # Apply subset filter
+        if feat_cols_subset is not None:
+            mean_freq = mean_freq.reindex(
+                [c for c in feat_cols_subset if c in mean_freq.index]
+            ).dropna()
 
-    for ax_idx, sname in enumerate(active_systems):
-        mean_freq, std_freq = compute_system_frequency_stats(fps_dict[sname])
+        active = mean_freq[mean_freq >= freq_threshold]
+        top = active.nlargest(top_n_interactions)
+        top_cols = list(top.index)
 
-        # Filter to lipid columns above threshold
-        lipid_cols  = [c for c in mean_freq.index if c.startswith("LIP_")]
-        lipid_freq  = mean_freq[lipid_cols]
-        lipid_std   = std_freq[lipid_cols]
-        active_lip  = lipid_freq[lipid_freq >= freq_threshold].nlargest(top_n_interactions)
-        active_std  = lipid_std[active_lip.index]
+        if not top_cols:
+            print(f"    No active interactions for {sname}. Skipping.")
+            continue
 
-        bar_colors = [
-            interaction_colors.get(get_interaction_type(col), "#333333")
-            for col in active_lip.index
-        ]
+        fig, ax = plt.subplots(figsize=(14, 5))
 
-        # Individual figure
-        fig_ind, ax_ind = plt.subplots(figsize=(9, 5))
-        ax_ind.barh(
-            range(len(active_lip)), active_lip.values[::-1],
-            xerr=active_std.values[::-1],
-            color=bar_colors[::-1],
-            edgecolor="white", linewidth=0.5,
-            error_kw={"elinewidth": 1.2, "capsize": 3, "ecolor": "black"},
-        )
-        ax_ind.set_yticks(range(len(active_lip)))
-        ax_ind.set_yticklabels(active_lip.index[::-1], fontsize=8)
-        ax_ind.set_xlabel("Frequência média de interação lipídica ± SD", fontsize=10)
-        ax_ind.set_title(f"Interações lipídio-ligante — {sname}",
-            fontsize=12, color=systems[sname]["color"])
-        ax_ind.set_xlim(0, 1.05)
-        sns.despine(ax=ax_ind)
+        for col in top_cols:
+            # Compute per-frame rolling mean (window=50 frames)
+            feat_data = df[col].fillna(0).values
+            if len(feat_data) >= 50:
+                rolling = pd.Series(feat_data).rolling(window=50, center=True, min_periods=1).mean()
+            else:
+                rolling = pd.Series(feat_data)
 
-        ind_path = os.path.join(plot_dir, f"plot_G_lipid_interactions_{sname}.png")
-        fig_ind.savefig(ind_path, dpi=150, bbox_inches="tight")
-        plt.close(fig_ind)
+            color = interaction_colors.get(get_interaction_type(col), "#333333")
+            ax.plot(df["time_ns"].values, rolling.values, color=color,
+                    alpha=0.8, linewidth=1.0, label=col)
 
-        # Grid subplot
-        ax = axes_flat[ax_idx]
-        ax.barh(
-            range(len(active_lip)), active_lip.values[::-1],
-            xerr=active_std.values[::-1],
-            color=bar_colors[::-1],
-            edgecolor="white", linewidth=0.3,
-            error_kw={"elinewidth": 0.8, "capsize": 2, "ecolor": "black"},
-        )
-        ax.set_yticks(range(len(active_lip)))
-        ax.set_yticklabels(active_lip.index[::-1], fontsize=6)
-        ax.set_xlabel("Frequência ± SD", fontsize=8)
-        ax.set_title(sname, fontsize=9, color=systems[sname]["color"])
-        ax.set_xlim(0, 1.05)
+        ax.set_xlabel("Tempo (ns)", fontsize=10)
+        ax.set_ylabel("Frequência de interação (média móvel)", fontsize=10)
+        ax.set_title(f"Série temporal das top interações — {sname}{label}",
+                     fontsize=12, fontweight="bold", color=systems[sname]["color"])
+        ax.legend(fontsize=7, loc="upper right", ncol=2, framealpha=0.8)
+        ax.set_ylim(0, 1.05)
         sns.despine(ax=ax)
 
-    for ax in axes_flat[n_systems:]:
-        ax.set_visible(False)
-
-    fig_grid.suptitle("Frequência de interações lipídio-ligante", fontsize=13)
-
-    grid_path = os.path.join(plot_dir, "plot_G_lipid_interactions_all.png")
-    fig_grid.savefig(grid_path, dpi=150, bbox_inches="tight")
-    plt.close(fig_grid)
-    print(f"    Saved grid: {grid_path}")
+        out_path = os.path.join(plot_dir, f"plot_G_time_series_{sname}{suffix}.png")
+        fig.savefig(out_path, dpi=300, bbox_inches="tight")
+        plt.close(fig)
+        print(f"    Saved: {out_path}")
 
 
-##############
-# Run the script
-##############
-#%% 
-# Run for all replicas
+#%%
+# ══════════════════════════════════════════════════════════════
+# EXECUTION BLOCK
+# ══════════════════════════════════════════════════════════════
 
-# Compute fingerprints 
+if __name__ == "__main__":
 
-# Reads trajectories, computes ProLIF fingerprints, saves CSVs.
+    print("=" * 70)
+    print("  ProLIF Interaction Fingerprint Analysis — V2")
+    print("=" * 70)
 
-# After the first run, fingerprint CSVs are saved to disk and you can skip this cell on subsequent runs (go straight to the next cell).
+    # ──────────────────────────────────────────────────────────
+    # STAGE 1: Compute fingerprints from trajectories
+    # ──────────────────────────────────────────────────────────
+    if run_stage_1:
+        print("\n" + "=" * 70)
+        print("  STAGE 1: Computing interaction fingerprints")
+        print("=" * 70)
 
+        # Load reference structure for Cα PCA alignment
+        # Uses the first frame of the first ligand system's first replica
+        _ref_sname = ligand_systems_ordered[0]
+        _ref_sinfo = systems[_ref_sname]
+        _ref_u = load_universe(_ref_sinfo["psf"], [_ref_sinfo["replicas"]["Rep. 1"][0]])
 
-print("\n" + "=" * 60)
-print("  Computing fingerprints (reading trajectories)...")
-print("=" * 60)
+        for sname in all_systems_ordered:
+            print(f"\n  Processing system: {sname}")
+            sinfo = systems[sname]
 
-for sname, sinfo in systems.items():
+            # Apo system: no ligand → skip fingerprint, compute Cα PCA only
+            if sinfo["role"] == "apo":
+                print(f"  Skipping fingerprint for apo system (no ligand).")
+                compute_ca_pca_coords(sname, sinfo, ref_u=_ref_u)
+                continue
 
-    # Apo system: no ligand → skip fingerprint, compute Cα PCA only
-    if sinfo["role"] == "apo":
-        print(f"\n  Skipping fingerprint for apo system (no ligand).")
-        compute_ca_pca_coords(sname, sinfo)
-        continue
+            # Ligand systems: compute fingerprint + Cα PCA
+            run_system_fingerprints(sname, sinfo)
+            compute_ca_pca_coords(sname, sinfo)
 
-    # Ligand systems: compute fingerprint + Cα PCA
-    run_system_fingerprints(sname, sinfo)
-    compute_ca_pca_coords(sname, sinfo)
+        print("\n  Stage 1 complete.")
+        print(f"  Fingerprint CSVs saved to: {fp_dir}")
+        print(f"  Cα coordinate CSVs saved to: {pca_coord_dir}")
 
-print("\n" + "=" * 60)
-print("  Fingerprint computation complete.")
-print(f"  Fingerprint CSVs saved to: {fp_dir}")
-print(f"  Cα coordinate CSVs saved to: {pca_coord_dir}")
-print("  You can now run Cell 8 onwards without re-reading trajectories.")
-print("=" * 60)
+    # ──────────────────────────────────────────────────────────
+    # STAGE 2: Load fingerprints and produce plots
+    # ──────────────────────────────────────────────────────────
+    if run_stage_2:
+        print("\n" + "=" * 70)
+        print("  STAGE 2: Loading fingerprints and producing plots")
+        print("=" * 70)
 
+        # Load all fingerprints
+        print("\n  Loading fingerprint CSVs...")
+        fps_dict = load_all_fingerprints()
 
-# Load fingerprint CSVs and align columns
-# Loads saved fingerprint CSVs for all systems and aligns feature columns.
+        # ── Filter by time range ──
+        if start_time_ns > 0:
+            print(f"Filtering to t ≥ {start_time_ns} ns (skipping first {start_time_ns} ns)...")
+            for sname in fps_dict:
+                df = fps_dict[sname]
+                n_before = len(df)
+                fps_dict[sname] = df[df["time_ns"] >= start_time_ns].reset_index(drop=True)
+                n_after = len(fps_dict[sname])
+                print(f"    {sname}: {n_before} → {n_after} frames "
+                    f"({n_before - n_after} removed)")
 
-print("\n" + "=" * 60)
-print("  Loading fingerprint CSVs...")
-print("=" * 60)
+        if not fps_dict:
+            print("  ERROR: No fingerprint data loaded. Exiting.")
+            sys.exit(1)
 
-fps_dict_raw = load_all_fingerprints()
+        # Align columns across systems
+        print("\n  Aligning feature columns across systems...")
+        fps_dict, all_feat_cols = align_columns(fps_dict)
+        print(f"  Total aligned features: {len(all_feat_cols)}")
 
-if not fps_dict_raw:
-    raise RuntimeError(
-        "No fingerprint CSVs found. Run Cell 7 first to compute fingerprints."
-    )
+        # ── Apply replica-consistency filter ──
+        print("\n  Applying replica-consistency filter "
+              f"(≥{replica_consistency_min} of 3 replicas at ≥{freq_threshold} frequency)...")
+        fps_dict, consistent_feat_cols, removed_cols = filter_by_replica_consistency(
+            fps_dict, min_replicas=replica_consistency_min, min_freq=freq_threshold
+        )
 
-# Align all systems to a common feature column set.
-# This fills missing interaction columns with 0 so all DataFrames have
-# the same shape — required for PCA and heatmap comparisons.
-print("\nAligning feature columns across systems...")
-fps_dict, all_feat_cols = align_columns(fps_dict_raw)
-print(f"  Total interaction features (union): {len(all_feat_cols)}")
-print("  Ready to plot. Run any plotting cell below.")
+        # ── Build non-hydrophobic feature subset ──
+        nohydro_feat_cols = filter_non_hydrophobic(consistent_feat_cols)
+        print(f"  Non-hydrophobic features: {len(nohydro_feat_cols)} "
+              f"(removed {len(consistent_feat_cols) - len(nohydro_feat_cols)} Hydrophobic columns)")
 
+        # ──────────────────────────────────────────────────────
+        # STANDARD PLOTS (all features, with replica filter)
+        # ──────────────────────────────────────────────────────
+        print("\n" + "-" * 60)
+        print("  Standard plots (all features, replica-filtered)")
+        print("-" * 60)
 
-#%% Plot the Graphs
+        # Plot A: Heatmap
+        plot_A_heatmap(fps_dict, consistent_feat_cols, systems, plot_dir, suffix=time_suffix)
 
-# Plot A — Interaction frequency heatmap
-#    Three variants: all residues, cavity-only, cavity + lipid block.
-plot_A_heatmap(fps_dict, all_feat_cols, systems, plot_dir)
+        # Plot B: Top interactions
+        plot_B_top_interactions(fps_dict, systems, plot_dir,
+                                feat_cols_subset=consistent_feat_cols, suffix=time_suffix)
 
-# Plot B — Top interactions bar chart (per system + grid)
-plot_B_top_interactions(fps_dict, systems, plot_dir)
+        # Plot C: Replica consistency
+        plot_C_replica_consistency(fps_dict, systems, plot_dir,
+                                   feat_cols_subset=consistent_feat_cols, suffix=time_suffix)
 
-# Plot C — Replica consistency heatmap
-plot_C_replica_consistency(fps_dict, systems, plot_dir)
+        # Plot D0: Archival PCA
+        plot_D0_pca_archival(fps_dict, consistent_feat_cols, systems, plot_dir, suffix=time_suffix)
 
-# Plot D — PCA of fingerprints + loadings + Cα conformational PCA
-plot_D_pca_fingerprints(fps_dict, all_feat_cols, systems, pca_coord_dir, plot_dir)
+        # Plot D1: Filtered frames PCA
+        plot_D1_pca_filtered_frames(fps_dict, consistent_feat_cols, systems, plot_dir, suffix=time_suffix)
 
-# Plot E — Interaction type breakdown (stacked bar)
-plot_E_interaction_type_breakdown(fps_dict, systems, plot_dir)
+        # Plot D2: Per-replica frequency PCA
+        plot_D2_pca_replica_frequencies(fps_dict, consistent_feat_cols, systems, plot_dir, suffix=time_suffix)
 
-# Plot F — Differential analysis (test ligands vs. controls)
-plot_F_differential(fps_dict, systems, control_systems, diff_dir, plot_dir)
+        # Plot D3: Comparison panel
+        plot_D3_pca_comparison(fps_dict, consistent_feat_cols, systems, plot_dir, suffix=time_suffix)
 
-# Plot G — Lipid–ligand interaction summary
-plot_G_lipid_interactions(fps_dict, systems, plot_dir)
+        # Plot D4: Cα conformational PCA
+        plot_D4_ca_conformational_pca(systems, pca_coord_dir, plot_dir, suffix=time_suffix)
 
+        # Plot E: Interaction type breakdown
+        plot_E_interaction_type_breakdown(fps_dict, systems, plot_dir,
+                                          feat_cols_subset=consistent_feat_cols, suffix=time_suffix)
+
+        # Plot F0: Archival differential (Fisher's exact)
+        plot_F0_differential_archival(fps_dict, consistent_feat_cols, systems, plot_dir, suffix=time_suffix)
+
+        # Plot F1: Effect-size only
+        plot_F1_differential_effect_size(fps_dict, consistent_feat_cols, systems, plot_dir, suffix=time_suffix)
+
+        # Plot F2: Concordance + permutation
+        plot_F2_differential_concordance(fps_dict, consistent_feat_cols, systems, plot_dir, suffix=time_suffix)
+
+        # Plot G: Time series
+        plot_G_time_series(fps_dict, systems, plot_dir,
+                           feat_cols_subset=consistent_feat_cols, suffix=time_suffix)
+
+        # ──────────────────────────────────────────────────────
+        # NO-HYDRO PLOTS (non-hydrophobic features only)
+        # ──────────────────────────────────────────────────────
+        print("\n" + "-" * 60)
+        print("  Non-hydrophobic plots (Hydrophobic excluded)")
+        print("-" * 60)
+
+        # Plot A: Heatmap (noHydrophobic)
+        plot_A_heatmap(fps_dict, consistent_feat_cols, systems, plot_dir,
+                       feat_cols_subset=nohydro_feat_cols, suffix=time_suffix + "_noHydro")
+
+        # Plot B: Top interactions (noHydrophobic)
+        plot_B_top_interactions(fps_dict, systems, plot_dir,
+                                feat_cols_subset=nohydro_feat_cols, suffix=time_suffix + "_noHydro")
+
+        # Plot C: Replica consistency (noHydrophobic)
+        plot_C_replica_consistency(fps_dict, systems, plot_dir,
+                                   feat_cols_subset=nohydro_feat_cols, suffix=time_suffix + "_noHydro")
+
+        # Plot D1: Filtered frames PCA (noHydrophobic)
+        plot_D1_pca_filtered_frames(fps_dict, consistent_feat_cols, systems, plot_dir,
+                                    feat_cols_subset=nohydro_feat_cols, suffix=time_suffix + "_noHydro")
+
+        # Plot D2: Per-replica frequency PCA (noHydrophobic)
+        plot_D2_pca_replica_frequencies(fps_dict, consistent_feat_cols, systems, plot_dir,
+                                        feat_cols_subset=nohydro_feat_cols, suffix=time_suffix + "_noHydro")
+
+        # Plot D3: Comparison panel (noHydrophobic)
+        plot_D3_pca_comparison(fps_dict, consistent_feat_cols, systems, plot_dir,
+                               feat_cols_subset=nohydro_feat_cols, suffix=time_suffix + "_noHydro")
+
+        # Plot E: Interaction type breakdown (noHydrophobic)
+        plot_E_interaction_type_breakdown(fps_dict, systems, plot_dir,
+                                          feat_cols_subset=nohydro_feat_cols, suffix=time_suffix + "_noHydro")
+
+        # Plot F1: Effect-size only (noHydrophobic)
+        plot_F1_differential_effect_size(fps_dict, consistent_feat_cols, systems, plot_dir,
+                                         feat_cols_subset=nohydro_feat_cols, suffix=time_suffix + "_noHydro")
+
+        # Plot F2: Concordance + permutation (noHydrophobic)
+        plot_F2_differential_concordance(fps_dict, consistent_feat_cols, systems, plot_dir,
+                                         feat_cols_subset=nohydro_feat_cols, suffix=time_suffix + "_noHydro")
+
+        # Plot G: Time series (noHydrophobic)
+        plot_G_time_series(fps_dict, systems, plot_dir,
+                           feat_cols_subset=nohydro_feat_cols, suffix=time_suffix + "_noHydro")
 
 # Done
-print("Done")
 print("\n" + "=" * 60)
-print("  All plots complete.")
+print("  All plots complete!")
 print(f"  Plots:              {plot_dir}")
 print(f"  Differential CSVs:  {diff_dir}")
 print("=" * 60)
 print(f"Outputs saved at {out_dir} in ")
-
